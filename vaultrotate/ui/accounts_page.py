@@ -1,3 +1,4 @@
+from vaultrotate.ui.import_dialog import ImportDialog
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 from vaultrotate.storage.credentials import CredentialStore
@@ -58,6 +59,10 @@ class AccountsPage(QWidget):
         add_button.setObjectName("primary")
         add_button.clicked.connect(self.add_account)
         toolbar.addWidget(add_button)
+
+        import_button = QPushButton("Import CSV")
+        import_button.clicked.connect(lambda: ImportDialog(self).exec())
+        toolbar.addWidget(import_button)
 
         layout.addLayout(toolbar)
 
