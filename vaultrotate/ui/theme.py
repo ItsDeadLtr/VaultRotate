@@ -85,3 +85,28 @@ QLineEdit:focus {
     border: 1px solid #22c55e;
 }
 """
+
+STYLESHEET += """
+QTableWidget {
+    background-color: #0d1117;
+    alternate-background-color: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    gridline-color: #30363d;
+    selection-background-color: #1b3326;
+    selection-color: #22c55e;
+}
+
+QHeaderView::section {
+    background-color: #161b22;
+    color: #e6edf3;
+    padding: 12px;
+    border: none;
+    border-bottom: 1px solid #30363d;
+    font-weight: bold;
+}
+
+QTableWidget::item {
+    padding: 8px;
+}
+"""

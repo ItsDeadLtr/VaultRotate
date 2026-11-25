@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
     QProgressBar, QButtonGroup,
 )
 from vaultrotate.ui.theme import STYLESHEET
+from vaultrotate.ui.accounts_page import AccountsPage
 
 
 class MainWindow(QMainWindow):
@@ -22,7 +23,10 @@ class MainWindow(QMainWindow):
         root.addWidget(self.create_sidebar())
         root.addWidget(self.pages, 1)
         self.pages.addWidget(self.create_dashboard())
-        for name in ['Accounts', 'Security', 'Rotation', 'Activity', 'Settings']:
+        self.accounts_page = AccountsPage()
+        self.pages.addWidget(self.accounts_page)
+
+        for name in ['Security', 'Rotation', 'Activity', 'Settings']:
             self.pages.addWidget(self.create_placeholder(name))
 
     def create_sidebar(self):
