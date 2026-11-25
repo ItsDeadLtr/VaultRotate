@@ -56,6 +56,10 @@ class SessionController(QObject):
 
         self.monitor.stop()
         self.vault.lock()
+        for dialog in self.window.findChildren(QDialog):
+            if dialog.isVisible():
+                dialog.reject()
+
         self.window.accounts_page.clear()
         self.window.hide()
 

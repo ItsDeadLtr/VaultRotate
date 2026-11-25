@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from vaultrotate.storage.inventory import list_accounts
+from vaultrotate.ui.account_dialog import AccountDialog
 
 
 class AccountsPage(QWidget):
@@ -50,6 +51,11 @@ class AccountsPage(QWidget):
         refresh_button.clicked.connect(self.reload)
 
         toolbar.addWidget(refresh_button)
+
+        add_button = QPushButton("Add Account")
+        add_button.setObjectName("primary")
+        add_button.clicked.connect(self.add_account)
+        toolbar.addWidget(add_button)
 
         layout.addLayout(toolbar)
 
@@ -166,3 +172,15 @@ class AccountsPage(QWidget):
         self.summary.setText(
             f"{len(records)} of {len(self.records)} accounts"
         )
+
+
+    def add_account(self):
+        if self.vault is None:
+            return
+
+        if not self.vault.is_unlocked:
+            return
+
+        dialog = AccountDialog(self.vault, self)
+        dialog.exec()
+        self.reload()
