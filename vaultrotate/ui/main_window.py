@@ -46,7 +46,7 @@ class MainWindow(QMainWindow):
             if index == 0:
                 button.setChecked(True)
         layout.addStretch()
-        status = QLabel('Local vault: Not initialized')
+        status = QLabel('Local vault: Unlocked')
         status.setWordWrap(True)
         status.setStyleSheet('color: #8b949e;')
         layout.addWidget(status)

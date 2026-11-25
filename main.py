@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QApplication, QDialog
 
 from vaultrotate.ui.main_window import MainWindow
 from vaultrotate.ui.vault_dialog import VaultDialog
+from vaultrotate.ui.session_controller import SessionController
 from vaultrotate.storage.vault import Vault
 
 
@@ -17,6 +18,7 @@ def main():
     app.setOrganizationName("DeadLtr_")
     app.setApplicationVersion("0.1.0")
     app.setStyle("Fusion")
+    app.setQuitOnLastWindowClosed(False)
 
     vault = Vault()
 
@@ -29,7 +31,15 @@ def main():
     window = MainWindow()
     window.vault = vault
 
-    app.aboutToQuit.connect(vault.lock)
+    controller = SessionController(
+        app,
+        window,
+        vault,
+    )
+
+    window.session_controller = controller
+
+    app.setQuitOnLastWindowClosed(True)
 
     window.show()
 
