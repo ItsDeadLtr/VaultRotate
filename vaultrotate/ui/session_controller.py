@@ -56,6 +56,7 @@ class SessionController(QObject):
 
         self.monitor.stop()
         self.vault.lock()
+        self.window.accounts_page.clear()
         self.window.hide()
 
         dialog = VaultDialog(self.vault)
@@ -63,6 +64,7 @@ class SessionController(QObject):
         result = dialog.exec()
 
         if result == QDialog.DialogCode.Accepted:
+            self.window.accounts_page.reload()
             self.window.show()
             self.monitor.start()
             self.locking = False

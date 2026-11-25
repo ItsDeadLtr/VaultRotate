@@ -12,12 +12,15 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
 )
 
+from vaultrotate.storage.inventory import list_accounts
+
 
 class AccountsPage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
 
+        self.vault = None
         self.records = []
 
         layout = QVBoxLayout(self)
@@ -28,7 +31,7 @@ class AccountsPage(QWidget):
         heading.setObjectName("heading")
 
         subtitle = QLabel(
-            "Manage and review your credential inventory."
+            "Manage your encrypted credential inventory."
         )
         subtitle.setObjectName("subtitle")
 
@@ -43,15 +46,10 @@ class AccountsPage(QWidget):
 
         toolbar.addWidget(self.search, 1)
 
-        demo_button = QPushButton("Load Demo Accounts")
-        demo_button.clicked.connect(self.load_demo)
+        refresh_button = QPushButton("Refresh")
+        refresh_button.clicked.connect(self.reload)
 
-        toolbar.addWidget(demo_button)
-
-        clear_button = QPushButton("Clear Demo")
-        clear_button.clicked.connect(self.clear)
-
-        toolbar.addWidget(clear_button)
+        toolbar.addWidget(refresh_button)
 
         layout.addLayout(toolbar)
 
@@ -63,9 +61,9 @@ class AccountsPage(QWidget):
 
         self.table.setHorizontalHeaderLabels([
             "Website",
+            "URL",
             "Username",
             "Password",
-            "Security Status",
         ])
 
         self.table.setEditTriggers(
@@ -86,52 +84,79 @@ class AccountsPage(QWidget):
         layout.addWidget(self.table, 1)
 
         footer = QLabel(
-            "Development mode — simulated accounts only."
+            "AES-256-GCM | Local encrypted storage"
         )
         footer.setObjectName("subtitle")
 
         layout.addWidget(footer)
 
-    def load_demo(self):
-        self.records = [
-            ("Example Mail", "demo-user-1", "Weak"),
-            ("Example Store", "demo-user-2", "Reused"),
-            ("Example Gaming", "demo-user-3", "Strong"),
-            ("Example Social", "demo-user-4", "Reused"),
-            ("Example Cloud", "demo-user-5", "Strong"),
-        ]
+    def set_vault(self, vault):
+        self.vault = vault
+        self.reload()
+
+    def reload(self):
+        self.clear()
+
+        if self.vault is None:
+            return
+
+        if not self.vault.is_unlocked:
+            self.summary.setText("Vault locked")
+            return
+
+        try:
+            self.records = list_accounts(self.vault)
+        except Exception:
+            self.summary.setText(
+                "Unable to load account inventory"
+            )
+            return
 
         self.refresh()
 
     def clear(self):
         self.records = []
+        self.table.clearContents()
+        self.table.setRowCount(0)
         self.search.clear()
-        self.refresh()
+        self.summary.setText("0 accounts")
 
     def refresh(self, *_):
+        if self.vault is None:
+            return
+
+        if not self.vault.is_unlocked:
+            self.records = []
+            self.table.clearContents()
+            self.table.setRowCount(0)
+            self.summary.setText("Vault locked")
+            return
+
         query = self.search.text().casefold()
 
         records = [
             record for record in self.records
-            if query in " ".join(record).casefold()
+            if query in " ".join([
+                record.name,
+                record.url,
+                record.username,
+            ]).casefold()
         ]
 
         self.table.setRowCount(len(records))
 
         for row, record in enumerate(records):
-            name, username, status = record
-
             values = [
-                name,
-                username,
+                record.name,
+                record.url,
+                record.username,
                 "••••••••••••",
-                status,
             ]
 
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
 
-                if column == 2:
+                if column == 3:
                     item.setTextAlignment(
                         Qt.AlignmentFlag.AlignCenter
                     )
