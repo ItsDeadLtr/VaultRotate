@@ -1,0 +1,106 @@
+import sqlite3
+from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+
+from vaultrotate.security.encryption import (
+    generate_salt,
+    derive_key,
+    encrypt,
+    decrypt,
+)
+
+from vaultrotate.storage.database import (
+    get_database_path,
+    initialize_database,
+)
+
+
+class Vault:
+
+    VERIFIER = b"VaultRotate-Verification-v1"
+    AAD = b"VaultRotate-Metadata-v1"
+
+    def __init__(self, path: Path | None = None):
+        self.path = path or get_database_path()
+        self._key = None
+
+        initialize_database(self.path)
+
+    @property
+    def is_unlocked(self) -> bool:
+        return self._key is not None
+
+    @property
+    def is_initialized(self) -> bool:
+        with sqlite3.connect(self.path) as connection:
+            result = connection.execute(
+                "SELECT value FROM metadata "
+                "WHERE name = 'verifier'"
+            ).fetchone()
+
+        return result is not None
+
+    def create(self, password: str) -> None:
+        if len(password) < 16:
+            raise ValueError(
+                "Master password must contain at least "
+                "16 characters."
+            )
+
+        if self.is_initialized:
+            raise RuntimeError("Vault already exists.")
+
+        salt = generate_salt()
+        key = derive_key(password, salt)
+
+        verifier = encrypt(
+            self.VERIFIER,
+            key,
+            self.AAD,
+        )
+
+        with sqlite3.connect(self.path) as connection:
+            connection.executemany(
+                "INSERT INTO metadata (name, value) "
+                "VALUES (?, ?)",
+                [
+                    ("salt", salt),
+                    ("verifier", verifier),
+                ],
+            )
+
+        self._key = key
+
+    def unlock(self, password: str) -> bool:
+        self.lock()
+
+        if not self.is_initialized:
+            return False
+
+        with sqlite3.connect(self.path) as connection:
+            metadata = dict(
+                connection.execute(
+                    "SELECT name, value FROM metadata"
+                ).fetchall()
+            )
+
+        key = derive_key(password, metadata["salt"])
+
+        try:
+            verifier = decrypt(
+                metadata["verifier"],
+                key,
+                self.AAD,
+            )
+        except InvalidTag:
+            return False
+
+        if verifier != self.VERIFIER:
+            return False
+
+        self._key = key
+        return True
+
+    def lock(self) -> None:
+        self._key = None
