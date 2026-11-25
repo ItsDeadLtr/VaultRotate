@@ -104,3 +104,48 @@ def test_missing_field(tmp_path):
     )
 
     assert validate_csv(path).invalid == 1
+
+def test_conflicting_passwords(tmp_path):
+    path = create_csv(
+        tmp_path,
+        HEADER
+        + "Example,https://example.invalid,user,PasswordOne!,\n"
+        + "Example,https://example.invalid,user,PasswordTwo!,\n",
+    )
+
+    report = validate_csv(path)
+
+    assert report.valid == 1
+    assert report.conflicts == 1
+    assert report.duplicates == 0
+
+
+def test_duplicate_headers(tmp_path):
+    path = create_csv(
+        tmp_path,
+        "name,url,username,password,password\n",
+    )
+
+    with pytest.raises(ValueError):
+        validate_csv(path)
+
+
+def test_empty_account_name(tmp_path):
+    path = create_csv(
+        tmp_path,
+        HEADER
+        + ",https://example.invalid,user,PasswordOne!,\n",
+    )
+
+    assert validate_csv(path).invalid == 1
+
+
+def test_embedded_url_credentials(tmp_path):
+    path = create_csv(
+        tmp_path,
+        HEADER
+        + "Example,https://user:pass@example.invalid,"
+        + "dummy,PasswordOne!,\n",
+    )
+
+    assert validate_csv(path).invalid == 1

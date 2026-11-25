@@ -53,6 +53,7 @@ class ImportDialog(QDialog):
         self.valid = QLabel("0")
         self.invalid = QLabel("0")
         self.duplicates = QLabel("0")
+        self.conflicts = QLabel("0")
 
         self.valid.setStyleSheet("color: #22c55e;")
         self.invalid.setStyleSheet("color: #f85149;")
@@ -63,6 +64,7 @@ class ImportDialog(QDialog):
         form.addRow("Invalid records", self.invalid)
         form.addRow("Duplicates", self.duplicates)
 
+        form.addRow("Conflicting records", self.conflicts)
         layout.addLayout(form)
 
         self.status = QLabel(
@@ -90,6 +92,7 @@ class ImportDialog(QDialog):
         self.valid.setText("0")
         self.invalid.setText("0")
         self.duplicates.setText("0")
+        self.conflicts.setText("0")
 
         self.file_label.setText(
             Path(filename).name
@@ -114,6 +117,7 @@ class ImportDialog(QDialog):
             str(report.duplicates)
         )
 
+        self.conflicts.setText(str(report.conflicts))
         self.status.setText(
             "Validation complete. "
             "No credentials have been imported."

@@ -12,6 +12,8 @@ REQUIRED_COLUMNS = {
     "password",
 }
 
+MAX_FILE_SIZE = 10 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class ValidationReport:
@@ -19,6 +21,7 @@ class ValidationReport:
     valid: int
     invalid: int
     duplicates: int
+    conflicts: int = 0
 
 
 def valid_url(url: str) -> bool:
@@ -37,12 +40,16 @@ def valid_url(url: str) -> bool:
 
 
 def validate_csv(path: Path) -> ValidationReport:
+    if path.stat().st_size > MAX_FILE_SIZE:
+        raise ValueError("CSV exceeds the file size limit.")
+
     total = 0
     valid = 0
     invalid = 0
     duplicates = 0
+    conflicts = 0
 
-    seen = set()
+    seen = {}
 
     with path.open(
         "r",
@@ -50,14 +57,15 @@ def validate_csv(path: Path) -> ValidationReport:
         newline="",
     ) as file:
 
-        reader = csv.DictReader(file)
+        reader = csv.DictReader(file, strict=True)
 
-        headers = set(reader.fieldnames or [])
+        fields = reader.fieldnames or []
 
-        if not REQUIRED_COLUMNS.issubset(headers):
-            raise ValueError(
-                "Missing required CSV columns."
-            )
+        if len(fields) != len(set(fields)):
+            raise ValueError("Duplicate CSV column names.")
+
+        if not REQUIRED_COLUMNS.issubset(fields):
+            raise ValueError("Missing required CSV columns.")
 
         for row in reader:
             total += 1
@@ -71,18 +79,27 @@ def validate_csv(path: Path) -> ValidationReport:
 
             url = row["url"].strip()
             username = row["username"]
+            password = row["password"]
 
-            if not valid_url(url) or not row["password"]:
+            if (
+                not row["name"].strip()
+                or not valid_url(url)
+                or not password
+            ):
                 invalid += 1
                 continue
 
             identity = (url, username)
 
             if identity in seen:
-                duplicates += 1
+                if password == seen[identity]:
+                    duplicates += 1
+                else:
+                    conflicts += 1
+
                 continue
 
-            seen.add(identity)
+            seen[identity] = password
             valid += 1
 
     return ValidationReport(
@@ -90,4 +107,5 @@ def validate_csv(path: Path) -> ValidationReport:
         valid=valid,
         invalid=invalid,
         duplicates=duplicates,
+        conflicts=conflicts,
     )
