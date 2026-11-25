@@ -70,3 +70,18 @@ QProgressBar::chunk {
     border-radius: 5px;
 }
 """
+
+STYLESHEET += """
+QLineEdit {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 7px;
+    padding: 12px;
+    color: #e6edf3;
+    selection-background-color: #238636;
+}
+
+QLineEdit:focus {
+    border: 1px solid #22c55e;
+}
+"""
