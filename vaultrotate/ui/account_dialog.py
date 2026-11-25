@@ -22,11 +22,12 @@ from vaultrotate.ui.theme import STYLESHEET
 
 class AccountDialog(QDialog):
 
-    def __init__(self, vault, parent=None):
+    def __init__(self, vault, parent=None, credential=None):
         super().__init__(parent)
 
         self.vault = vault
-        self.setWindowTitle("Add Account | VaultRotate")
+        self.credential = credential
+        self.setWindowTitle("Edit Account | VaultRotate" if credential is not None else "Add Account | VaultRotate")
         self.setMinimumWidth(500)
         self.setStyleSheet(STYLESHEET)
 
@@ -34,7 +35,7 @@ class AccountDialog(QDialog):
         layout.setContentsMargins(25, 25, 25, 25)
         layout.setSpacing(15)
 
-        heading = QLabel("Add Account")
+        heading = QLabel("Edit Account" if credential is not None else "Add Account")
         heading.setObjectName("heading")
         layout.addWidget(heading)
 
@@ -75,6 +76,12 @@ class AccountDialog(QDialog):
         form.addRow("Notes", self.notes)
 
         layout.addLayout(form)
+        if credential is not None:
+            self.name.setText(credential.name)
+            self.url.setText(credential.url)
+            self.username.setText(credential.username)
+            self.notes.setPlainText(credential.notes.get_secret_value())
+            self.password.setPlaceholderText("Leave blank to keep existing password")
 
         generator = QHBoxLayout()
 
@@ -151,7 +158,7 @@ class AccountDialog(QDialog):
             self.error.setText("Enter a valid website URL.")
             return
 
-        if not self.password.text():
+        if not self.password.text() and self.credential is None:
             self.error.setText("Password is required.")
             return
 
@@ -164,7 +171,18 @@ class AccountDialog(QDialog):
                 notes=self.notes.toPlainText(),
             )
 
-            CredentialStore(self.vault).add(credential)
+            store = CredentialStore(self.vault)
+            if self.credential is None:
+                store.add(credential)
+            else:
+                updated = self.credential.model_copy(update={
+                    "name": credential.name,
+                    "url": credential.url,
+                    "username": credential.username,
+                    "password": credential.password if self.password.text() else self.credential.password,
+                    "notes": credential.notes,
+                })
+                store.update(updated)
 
         except Exception:
             self.error.setText(
@@ -175,6 +193,7 @@ class AccountDialog(QDialog):
         self.accept()
 
     def done(self, result):
+        self.credential = None
         self.password.clear()
         self.notes.clear()
         self.username.clear()

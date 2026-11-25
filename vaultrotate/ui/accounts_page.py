@@ -1,4 +1,6 @@
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QMessageBox
+from vaultrotate.storage.credentials import CredentialStore
 from PySide6.QtWidgets import (
     QWidget,
     QLabel,
@@ -80,6 +82,7 @@ class AccountsPage(QWidget):
             QAbstractItemView.SelectionBehavior.SelectRows
         )
 
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
 
@@ -88,6 +91,15 @@ class AccountsPage(QWidget):
         )
 
         layout.addWidget(self.table, 1)
+        actions = QHBoxLayout()
+        edit_button = QPushButton("Edit Account")
+        edit_button.clicked.connect(self.edit_account)
+        delete_button = QPushButton("Delete Account")
+        delete_button.setStyleSheet("color: #f85149;")
+        delete_button.clicked.connect(self.delete_account)
+        actions.addWidget(edit_button)
+        actions.addWidget(delete_button)
+        layout.addLayout(actions)
 
         footer = QLabel(
             "AES-256-GCM | Local encrypted storage"
@@ -161,6 +173,7 @@ class AccountsPage(QWidget):
 
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
+                item.setData(Qt.ItemDataRole.UserRole, record.id)
 
                 if column == 3:
                     item.setTextAlignment(
@@ -183,4 +196,52 @@ class AccountsPage(QWidget):
 
         dialog = AccountDialog(self.vault, self)
         dialog.exec()
+        self.reload()
+
+
+    def selected_account_id(self):
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return None
+        item = self.table.item(rows[0].row(), 0)
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def edit_account(self):
+        if self.vault is None or not self.vault.is_unlocked:
+            return
+        account_id = self.selected_account_id()
+        if account_id is None:
+            QMessageBox.information(self, "VaultRotate", "Select an account first.")
+            return
+        try:
+            credential = CredentialStore(self.vault).get(account_id)
+            if credential is not None:
+                dialog = AccountDialog(self.vault, self, credential=credential)
+                del credential
+                dialog.exec()
+                dialog.deleteLater()
+        except Exception:
+            QMessageBox.warning(self, "VaultRotate", "Unable to edit account.")
+        self.reload()
+
+    def delete_account(self):
+        if self.vault is None or not self.vault.is_unlocked:
+            return
+        account_id = self.selected_account_id()
+        if account_id is None:
+            QMessageBox.information(self, "VaultRotate", "Select an account first.")
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Delete Account")
+        dialog.setText("Delete this local record? This cannot be undone.")
+        dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        dialog.setDefaultButton(QMessageBox.StandardButton.No)
+        result = dialog.exec()
+        dialog.deleteLater()
+        if result != QMessageBox.StandardButton.Yes or not self.vault.is_unlocked:
+            return
+        try:
+            CredentialStore(self.vault).delete(account_id)
+        except Exception:
+            QMessageBox.warning(self, "VaultRotate", "Unable to delete account.")
         self.reload()
