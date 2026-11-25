@@ -1,3 +1,4 @@
+from vaultrotate.ui.backup_controller import BackupController
 import sys
 
 from PySide6.QtWidgets import QApplication, QDialog
@@ -39,6 +40,7 @@ def main():
     )
 
     window.session_controller = controller
+    window.backup_controller = BackupController(window, vault)
 
     app.setQuitOnLastWindowClosed(True)
 
