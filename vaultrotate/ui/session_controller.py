@@ -78,6 +78,7 @@ class SessionController(QObject):
             self.app.quit()
 
     def shutdown(self):
+        self.window.security_dashboard.shutdown_scan()
         self.window.security_dashboard.clear()
         self.monitor.stop()
         self.vault.lock()

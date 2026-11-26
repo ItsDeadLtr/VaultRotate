@@ -1,3 +1,9 @@
+from PySide6.QtWidgets import QProgressBar
+
+from vaultrotate.ui.scan_worker import ScanWorker
+from vaultrotate.storage.inventory import list_accounts
+from vaultrotate.storage.credentials import CredentialStore
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWidget,
@@ -14,7 +20,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
 )
 
-from vaultrotate.security.security_analysis import analyze_vault
 
 
 class SecurityDashboard(QWidget):
@@ -25,6 +30,8 @@ class SecurityDashboard(QWidget):
         self.vault = vault
         self.report = None
         self.metrics = {}
+        self.worker = None
+        self.accept_scan_results = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(25, 25, 25, 25)
@@ -41,6 +48,29 @@ class SecurityDashboard(QWidget):
         layout.addWidget(subtitle)
 
         toolbar = QHBoxLayout()
+
+        self.scan_button = QPushButton("Run Security Scan")
+        self.scan_button.setObjectName("primary")
+        self.scan_button.clicked.connect(self.scan)
+
+        self.cancel_button = QPushButton("Cancel Scan")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.clicked.connect(self.cancel_scan)
+
+        toolbar.addWidget(self.scan_button)
+        toolbar.addWidget(self.cancel_button)
+        toolbar.addStretch()
+
+        layout.addLayout(toolbar)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.hide()
+
+        layout.addWidget(self.progress_bar)
+
 
         scan_button = QPushButton("Run Security Scan")
         scan_button.setObjectName("primary")
@@ -172,21 +202,101 @@ class SecurityDashboard(QWidget):
         layout.addWidget(privacy)
 
     def scan(self):
-        self.clear()
+        if self.worker is not None:
+            return
 
         if self.vault is None or not self.vault.is_unlocked:
             return
 
+        self.clear()
+
+        credentials = []
+
         try:
-            report = analyze_vault(
-                self.vault,
-                include_breach=False,
-            )
+            store = CredentialStore(self.vault)
+
+            for account in list_accounts(self.vault):
+                credential = store.get(account.id)
+
+                if credential is None:
+                    raise RuntimeError(
+                        "Credential unavailable."
+                    )
+
+                credentials.append(credential)
 
         except Exception:
+            credentials.clear()
             self.status.setText(
-                "Unable to complete security analysis."
+                "Unable to prepare security scan."
             )
+            return
+
+        if not self.vault.is_unlocked:
+            credentials.clear()
+            return
+
+        self.accept_scan_results = True
+
+        self.scan_button.setEnabled(False)
+        self.cancel_button.setEnabled(True)
+
+        self.progress_bar.setRange(
+            0, max(len(credentials), 1)
+        )
+        self.progress_bar.setValue(0)
+        self.progress_bar.show()
+
+        self.status.setText(
+            "Analyzing credentials..."
+        )
+
+        self.worker = ScanWorker(
+            credentials,
+            include_breach=False,
+            parent=self,
+        )
+
+        credentials.clear()
+
+        self.worker.progress.connect(
+            self.update_scan_progress
+        )
+
+        self.worker.completed.connect(
+            self.scan_completed
+        )
+
+        self.worker.failed.connect(
+            self.scan_failed
+        )
+
+        self.worker.cancelled.connect(
+            self.scan_cancelled
+        )
+
+        self.worker.finished.connect(
+            self.worker_finished
+        )
+
+        self.worker.start()
+
+    def update_scan_progress(self, current, total):
+        if not self.accept_scan_results:
+            return
+
+        if self.vault is None or not self.vault.is_unlocked:
+            return
+
+        self.progress_bar.setRange(0, max(total, 1))
+        self.progress_bar.setValue(current)
+
+        self.status.setText(
+            f"Analyzed {current} of {total} accounts."
+        )
+
+    def scan_completed(self, report):
+        if not self.accept_scan_results:
             return
 
         if self.vault is None or not self.vault.is_unlocked:
@@ -206,14 +316,68 @@ class SecurityDashboard(QWidget):
         for key, value in values.items():
             self.metrics[key].setText(str(value))
 
+        self.progress_bar.setValue(
+            self.progress_bar.maximum()
+        )
+
         timestamp = report.scanned_at.astimezone()
 
         self.status.setText(
-            "Local security scan completed: "
+            "Security scan completed: "
             + timestamp.strftime("%Y-%m-%d %H:%M:%S")
         )
 
         self.render_accounts()
+
+    def scan_failed(self, message):
+        if self.accept_scan_results:
+            self.status.setText(message)
+            self.progress_bar.hide()
+
+    def scan_cancelled(self):
+        self.progress_bar.hide()
+
+    def cancel_scan(self):
+        self.accept_scan_results = False
+
+        if self.worker is not None:
+            self.worker.cancel()
+
+            self.cancel_button.setEnabled(False)
+
+            self.status.setText(
+                "Cancelling security scan..."
+            )
+
+    def worker_finished(self):
+        worker = self.worker
+
+        if worker is not None:
+            worker.wait()
+            worker.deleteLater()
+
+        self.worker = None
+
+        self.scan_button.setEnabled(True)
+        self.cancel_button.setEnabled(False)
+
+        if not self.accept_scan_results:
+            self.progress_bar.hide()
+
+            if self.status.text() == "Cancelling security scan...":
+                self.status.setText(
+                    "Security scan cancelled."
+                )
+
+        self.accept_scan_results = False
+
+    def shutdown_scan(self):
+        self.accept_scan_results = False
+
+        if self.worker is not None:
+            self.worker.cancel()
+            self.worker.wait()
+
 
     def render_accounts(self, *_):
         self.table.clearContents()
@@ -310,6 +474,11 @@ class SecurityDashboard(QWidget):
                 self.table.setItem(row, column, item)
 
     def clear(self):
+        self.accept_scan_results = False
+
+        if self.worker is not None:
+            self.worker.cancel()
+
         self.report = None
 
         self.table.clearContents()
@@ -320,9 +489,15 @@ class SecurityDashboard(QWidget):
 
         self.filter.setCurrentIndex(0)
 
+        self.progress_bar.setValue(0)
+        self.progress_bar.hide()
+
+        self.cancel_button.setEnabled(False)
+
         self.status.setText(
             "Run a local security scan to begin."
         )
+
 
     def set_vault(self, vault):
         self.clear()
