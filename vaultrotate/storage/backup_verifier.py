@@ -7,15 +7,39 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 
 from vaultrotate.core.models import Credential
-from vaultrotate.security.encryption import derive_key, decrypt
+
+from vaultrotate.security.encryption import (
+    derive_key,
+    decrypt,
+)
+
+from vaultrotate.security.recovery_crypto import (
+    RecoveryCryptoError,
+)
+
 from vaultrotate.storage.vault import Vault
+
+from vaultrotate.storage.backup_rotation_integrity import (
+    BackupRotationIntegrityError,
+    verify_rotation_integrity,
+)
 
 
 @dataclass(frozen=True)
 class BackupReport:
+
     valid: bool
     credentials: int
     message: str
+
+    rotation_tasks: int = 0
+    recovery_records: int = 0
+    version_bindings: int = 0
+    review_required: int = 0
+
+    @property
+    def requires_attention(self):
+        return self.review_required > 0
 
 
 def verify_backup(
@@ -36,14 +60,22 @@ def verify_backup(
         )
 
     try:
+
         uri = path.as_uri() + "?mode=ro"
 
         with closing(
             sqlite3.connect(uri, uri=True)
         ) as connection:
 
-            connection.execute("PRAGMA query_only = ON")
-            connection.execute("PRAGMA trusted_schema = OFF")
+            connection.execute(
+                "PRAGMA query_only = ON"
+            )
+
+            connection.execute(
+                "PRAGMA trusted_schema = OFF"
+            )
+
+            connection.execute("BEGIN")
 
             integrity = connection.execute(
                 "PRAGMA integrity_check"
@@ -87,7 +119,10 @@ def verify_backup(
             count = 0
 
             rows = connection.execute(
-                "SELECT id, encrypted_data FROM credentials"
+                """
+                SELECT id, encrypted_data
+                FROM credentials
+                """
             )
 
             for credential_id, encrypted_data in rows:
@@ -106,27 +141,72 @@ def verify_backup(
                     plaintext
                 )
 
+                del plaintext
+
                 if credential.id != credential_id:
                     return BackupReport(
                         False, 0,
                         "Credential identity mismatch."
                     )
 
+                del credential
+
                 count += 1
 
+            rotation_report = verify_rotation_integrity(
+                connection,
+                key,
+            )
+
+            message = "Backup verified successfully."
+
+            if rotation_report.requires_attention:
+                message = (
+                    "Backup verified successfully. "
+                    f"{rotation_report.review_required} "
+                    "rotation task(s) require review."
+                )
+
             return BackupReport(
-                True,
-                count,
-                "Backup verified successfully."
+                valid=True,
+                credentials=count,
+                message=message,
+                rotation_tasks=(
+                    rotation_report.rotation_tasks
+                ),
+                recovery_records=(
+                    rotation_report.recovery_records
+                ),
+                version_bindings=(
+                    rotation_report.version_bindings
+                ),
+                review_required=(
+                    rotation_report.review_required
+                ),
             )
 
     except InvalidTag:
+
         return BackupReport(
             False, 0,
             "Incorrect password or damaged encrypted data."
         )
 
+    except RecoveryCryptoError:
+
+        return BackupReport(
+            False, 0,
+            "Recovery record authentication failed."
+        )
+
+    except BackupRotationIntegrityError as error:
+
+        return BackupReport(
+            False, 0, str(error)
+        )
+
     except Exception:
+
         return BackupReport(
             False, 0,
             "Invalid or unreadable vault backup."
