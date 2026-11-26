@@ -5,6 +5,7 @@ from PySide6.QtCore import QThread, Signal
 from vaultrotate.security.security_analysis import (
     analyze_credentials,
 )
+from vaultrotate.security.breach_cache import BreachCache
 
 
 class ScanCancelled(Exception):
@@ -48,15 +49,19 @@ class ScanWorker(QThread):
         try:
             self.check_cancelled()
 
-            report = analyze_credentials(
-                self._credentials,
-                include_breach=self._include_breach,
-                fetcher=self._fetcher,
-                progress_callback=self.update_progress,
-                cancellation_callback=self.check_cancelled,
-            )
+            with BreachCache(
+                fetcher=self._fetcher
+            ) as cache:
 
-            self.check_cancelled()
+                report = analyze_credentials(
+                    self._credentials,
+                    include_breach=self._include_breach,
+                    fetcher=cache.fetch,
+                    progress_callback=self.update_progress,
+                    cancellation_callback=self.check_cancelled,
+                )
+
+                self.check_cancelled()
 
             self.completed.emit(report)
 
