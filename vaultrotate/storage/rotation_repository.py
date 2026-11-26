@@ -1,0 +1,240 @@
+import sqlite3
+
+from datetime import datetime
+
+from vaultrotate.core.rotation import (
+    RotationTask,
+    RotationState,
+    TERMINAL_STATES,
+    transition,
+)
+
+
+class RotationRepositoryError(RuntimeError):
+    pass
+
+
+class RotationRepository:
+
+    def __init__(self, journal):
+        self._journal = journal
+
+    def initialize(self):
+        with self._journal._connection() as connection:
+
+            connection.execute("BEGIN IMMEDIATE")
+
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS rotation_tasks (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    account_id TEXT NOT NULL,
+                    risk_score INTEGER NOT NULL
+                        CHECK (risk_score BETWEEN 0 AND 100),
+                    state TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+
+            connection.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS
+                    unique_active_rotation_account
+                ON rotation_tasks(account_id)
+                WHERE state NOT IN (
+                    'Rotation completed',
+                    'Cancelled',
+                    'Failed'
+                )
+                """
+            )
+
+    @staticmethod
+    def _deserialize(row):
+        if row is None:
+            return None
+
+        try:
+            return RotationTask(
+                id=row[0],
+                account_id=row[1],
+                risk_score=row[2],
+                state=RotationState(row[3]),
+                created_at=datetime.fromisoformat(row[4]),
+                updated_at=datetime.fromisoformat(row[5]),
+            )
+
+        except (ValueError, TypeError):
+            raise RotationRepositoryError(
+                "Invalid persisted rotation task."
+            ) from None
+
+    def add(self, task):
+        if task.state != RotationState.PENDING:
+            raise RotationRepositoryError(
+                "New rotation tasks must be pending."
+            )
+
+        try:
+            with self._journal._connection() as connection:
+
+                connection.execute("BEGIN IMMEDIATE")
+
+                recovery = connection.execute(
+                    """
+                    SELECT 1 FROM recovery_journal
+                    WHERE account_id = ?
+                    """,
+                    (task.account_id,),
+                ).fetchone()
+
+                if recovery is not None:
+                    raise RotationRepositoryError(
+                        "Unresolved recovery record exists."
+                    )
+
+                connection.execute(
+                    """
+                    INSERT INTO rotation_tasks (
+                        id,
+                        account_id,
+                        risk_score,
+                        state,
+                        created_at,
+                        updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        task.id,
+                        task.account_id,
+                        task.risk_score,
+                        task.state.value,
+                        task.created_at.isoformat(),
+                        task.updated_at.isoformat(),
+                    ),
+                )
+
+        except sqlite3.IntegrityError:
+            raise RotationRepositoryError(
+                "Duplicate or invalid rotation task."
+            ) from None
+
+        return task
+
+    def get(self, task_id):
+        with self._journal._connection() as connection:
+
+            row = connection.execute(
+                """
+                SELECT id, account_id, risk_score,
+                       state, created_at, updated_at
+                FROM rotation_tasks
+                WHERE id = ?
+                """,
+                (task_id,),
+            ).fetchone()
+
+        return self._deserialize(row)
+
+    def list_tasks(self):
+        with self._journal._connection() as connection:
+
+            rows = connection.execute(
+                """
+                SELECT id, account_id, risk_score,
+                       state, created_at, updated_at
+                FROM rotation_tasks
+                ORDER BY risk_score DESC,
+                         created_at ASC,
+                         id ASC
+                """
+            ).fetchall()
+
+        return tuple(
+            self._deserialize(row)
+            for row in rows
+        )
+
+    def pending_tasks(self):
+        return tuple(
+            task
+            for task in self.list_tasks()
+            if task.state == RotationState.PENDING
+        )
+
+    def count(self):
+        with self._journal._connection() as connection:
+
+            row = connection.execute(
+                "SELECT COUNT(*) FROM rotation_tasks"
+            ).fetchone()
+
+        return row[0]
+
+    def active_for_account(self, account_id):
+        for task in self.list_tasks():
+
+            if (
+                task.account_id == account_id
+                and task.state not in TERMINAL_STATES
+            ):
+                return task
+
+        return None
+
+    def update(self, previous, updated):
+        if (
+            previous.id != updated.id
+            or previous.account_id != updated.account_id
+            or previous.created_at != updated.created_at
+            or previous.risk_score != updated.risk_score
+        ):
+            raise RotationRepositoryError(
+                "Rotation task identity cannot change."
+            )
+
+        if updated.updated_at < previous.updated_at:
+            raise RotationRepositoryError(
+                "Invalid rotation timestamp."
+            )
+
+        # Validate the state transition independently.
+        transition(previous, updated.state)
+
+        with self._journal._connection() as connection:
+
+            connection.execute("BEGIN IMMEDIATE")
+
+            result = connection.execute(
+                """
+                UPDATE rotation_tasks
+                SET state = ?,
+                    updated_at = ?
+                WHERE id = ?
+                  AND account_id = ?
+                  AND state = ?
+                  AND updated_at = ?
+                  AND risk_score = ?
+                  AND created_at = ?
+                """,
+                (
+                    updated.state.value,
+                    updated.updated_at.isoformat(),
+                    previous.id,
+                    previous.account_id,
+                    previous.state.value,
+                    previous.updated_at.isoformat(),
+                    previous.risk_score,
+                    previous.created_at.isoformat(),
+                ),
+            )
+
+            if result.rowcount != 1:
+                raise RotationRepositoryError(
+                    "Rotation task changed or is missing."
+                )
+
+        return updated
