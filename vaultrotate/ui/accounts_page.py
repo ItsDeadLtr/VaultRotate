@@ -61,7 +61,7 @@ class AccountsPage(QWidget):
         toolbar.addWidget(add_button)
 
         import_button = QPushButton("Import CSV")
-        import_button.clicked.connect(lambda: ImportDialog(self).exec())
+        import_button.clicked.connect(self.open_import_dialog)
         toolbar.addWidget(import_button)
 
         layout.addLayout(toolbar)
@@ -250,3 +250,11 @@ class AccountsPage(QWidget):
         except Exception:
             QMessageBox.warning(self, "VaultRotate", "Unable to delete account.")
         self.reload()
+
+    def open_import_dialog(self):
+        if self.vault is None or not self.vault.is_unlocked:
+            return
+        dialog = ImportDialog(self.vault, self)
+        dialog.exec()
+        if self.vault.is_unlocked:
+            self.reload()
