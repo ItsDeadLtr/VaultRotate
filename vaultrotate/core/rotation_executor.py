@@ -1,0 +1,397 @@
+import secrets
+
+from dataclasses import dataclass
+from enum import Enum
+from threading import Lock
+
+from vaultrotate.core.rotation import RotationState
+
+
+class RotationExecutorError(RuntimeError):
+    pass
+
+
+class ChangeOutcome(str, Enum):
+
+    CHANGED = "Password changed"
+    REJECTED = "Password change rejected"
+    UNCERTAIN = "Password change uncertain"
+    AUTHENTICATION_REQUIRED = "Authentication required"
+
+
+class ExecutionStatus(str, Enum):
+
+    COMPLETED = "Rotation completed"
+    RECOVERY_REQUIRED = "Recovery required"
+    SAFETY_STOP = "Safety stop"
+    CANCELLED = "Cancelled"
+
+
+class ExecutionStage(str, Enum):
+
+    PREFLIGHT = "Preflight validation"
+    GENERATION = "Password generation"
+    STAGING = "Secure password staging"
+    PREPARATION = "Change preparation"
+    CHANGE = "Password change"
+    VERIFICATION = "Password verification"
+    FINALIZATION = "Atomic finalization"
+    COMPLETE = "Completed"
+
+
+@dataclass(frozen=True)
+class ExecutionReport:
+
+    task_id: str
+    status: ExecutionStatus
+    stage: ExecutionStage
+
+    change_outcome: ChangeOutcome | None = None
+
+    @property
+    def completed(self):
+
+        return (
+            self.status
+            == ExecutionStatus.COMPLETED
+        )
+
+    @property
+    def requires_recovery(self):
+
+        return (
+            self.status
+            == ExecutionStatus.RECOVERY_REQUIRED
+        )
+
+
+def generate_replacement():
+
+    return secrets.token_urlsafe(32)
+
+
+class ProtectedRotationExecutor:
+
+    def __init__(
+        self,
+        queue,
+        versions,
+        protected_rotation,
+        committer,
+        change_adapter,
+        verification_adapter,
+        *,
+        password_factory=generate_replacement,
+    ):
+
+        repository = queue._repository
+
+        if (
+            versions._repository is not repository
+            or protected_rotation._repository
+            is not repository
+            or protected_rotation._versions
+            is not versions
+            or committer._repository
+            is not repository
+            or committer._versions
+            is not versions
+            or protected_rotation._journal
+            is not versions._journal
+            or committer._journal
+            is not versions._journal
+        ):
+
+            raise RotationExecutorError(
+                "Rotation executor vault session mismatch."
+            )
+
+        for adapter in (
+            change_adapter,
+            verification_adapter,
+            password_factory,
+        ):
+
+            if not callable(adapter):
+
+                raise RotationExecutorError(
+                    "Invalid executor adapter."
+                )
+
+        self._queue = queue
+        self._versions = versions
+        self._protected = protected_rotation
+        self._committer = committer
+
+        self._change_adapter = change_adapter
+        self._verification_adapter = verification_adapter
+        self._password_factory = password_factory
+
+        self._run_lock = Lock()
+
+    def execute(
+        self,
+        task_id,
+        *,
+        cancellation_callback=None,
+    ):
+
+        if (
+            not isinstance(task_id, str)
+            or not task_id.strip()
+        ):
+
+            raise RotationExecutorError(
+                "Invalid rotation task identifier."
+            )
+
+        if (
+            cancellation_callback is not None
+            and not callable(cancellation_callback)
+        ):
+
+            raise RotationExecutorError(
+                "Invalid cancellation callback."
+            )
+
+        if not self._run_lock.acquire(
+            blocking=False
+        ):
+
+            raise RotationExecutorError(
+                "Rotation executor is already running."
+            )
+
+        try:
+
+            return self._execute(
+                task_id,
+                cancellation_callback,
+            )
+
+        finally:
+
+            self._run_lock.release()
+
+    def _execute(
+        self,
+        task_id,
+        cancellation_callback,
+    ):
+
+        stage = ExecutionStage.PREFLIGHT
+
+        recovery_possible = False
+
+        replacement = None
+
+        change_outcome = None
+
+        def report(status):
+
+            return ExecutionReport(
+                task_id=task_id,
+                status=status,
+                stage=stage,
+                change_outcome=change_outcome,
+            )
+
+        def cancelled():
+
+            return (
+                cancellation_callback is not None
+                and cancellation_callback()
+            )
+
+        try:
+
+            task = self._queue.get(task_id)
+
+            if task is None:
+
+                return report(
+                    ExecutionStatus.SAFETY_STOP
+                )
+
+            if task.state != RotationState.PENDING:
+
+                if task.state in {
+                    RotationState.GENERATED,
+                    RotationState.CHANGED,
+                    RotationState.VERIFIED,
+                    RotationState.SAVED,
+                    RotationState.RECOVERY_REQUIRED,
+                }:
+
+                    return report(
+                        ExecutionStatus.RECOVERY_REQUIRED
+                    )
+
+                return report(
+                    ExecutionStatus.SAFETY_STOP
+                )
+
+            if cancelled():
+
+                return report(
+                    ExecutionStatus.CANCELLED
+                )
+
+            binding = self._versions.get(task_id)
+
+            if (
+                binding is None
+                or binding.account_id != task.account_id
+            ):
+
+                return report(
+                    ExecutionStatus.SAFETY_STOP
+                )
+
+            if not self._versions.compare(
+                task_id
+            ).matches:
+
+                return report(
+                    ExecutionStatus.SAFETY_STOP
+                )
+
+            stage = ExecutionStage.GENERATION
+
+            replacement = self._password_factory()
+
+            if (
+                not isinstance(replacement, str)
+                or not 16 <= len(replacement) <= 128
+            ):
+
+                return report(
+                    ExecutionStatus.SAFETY_STOP
+                )
+
+            if cancelled():
+
+                return report(
+                    ExecutionStatus.CANCELLED
+                )
+
+            stage = ExecutionStage.STAGING
+
+            recovery_possible = True
+
+            self._protected.stage_replacement(
+                task_id,
+                replacement,
+            )
+
+            replacement = None
+
+            if cancelled():
+
+                return report(
+                    ExecutionStatus.RECOVERY_REQUIRED
+                )
+
+            stage = ExecutionStage.PREPARATION
+
+            replacement = (
+                self._protected.prepare_website_change(
+                    task_id
+                )
+            )
+
+            if cancelled():
+
+                return report(
+                    ExecutionStatus.RECOVERY_REQUIRED
+                )
+
+            stage = ExecutionStage.CHANGE
+
+            result = self._change_adapter(
+                task,
+                replacement,
+            )
+
+            if not isinstance(
+                result,
+                ChangeOutcome,
+            ):
+
+                return report(
+                    ExecutionStatus.RECOVERY_REQUIRED
+                )
+
+            change_outcome = result
+
+            if result != ChangeOutcome.CHANGED:
+
+                return report(
+                    ExecutionStatus.RECOVERY_REQUIRED
+                )
+
+            self._protected.confirm_website_changed(
+                task_id
+            )
+
+            if cancelled():
+
+                return report(
+                    ExecutionStatus.RECOVERY_REQUIRED
+                )
+
+            stage = ExecutionStage.VERIFICATION
+
+            verified = self._verification_adapter(
+                task,
+                replacement,
+            )
+
+            if verified is not True:
+
+                return report(
+                    ExecutionStatus.RECOVERY_REQUIRED
+                )
+
+            self._protected.confirm_password_verified(
+                task_id
+            )
+
+            if cancelled():
+
+                return report(
+                    ExecutionStatus.RECOVERY_REQUIRED
+                )
+
+            stage = ExecutionStage.FINALIZATION
+
+            completed = self._committer.finalize(
+                task_id
+            )
+
+            if (
+                completed.state
+                != RotationState.COMPLETED
+            ):
+
+                return report(
+                    ExecutionStatus.RECOVERY_REQUIRED
+                )
+
+            stage = ExecutionStage.COMPLETE
+
+            return report(
+                ExecutionStatus.COMPLETED
+            )
+
+        except Exception:
+
+            return report(
+                ExecutionStatus.RECOVERY_REQUIRED
+                if recovery_possible
+                else ExecutionStatus.SAFETY_STOP
+            )
+
+        finally:
+
+            replacement = None

@@ -516,3 +516,652 @@ def test_finalization_is_idempotent(environment):
     second = environment[9].finalize(task.id)
 
     assert first == second
+
+# Protected rotation executor tests
+
+from vaultrotate.core.rotation_executor import (
+    ProtectedRotationExecutor,
+    RotationExecutorError,
+    ChangeOutcome,
+    ExecutionStatus,
+    ExecutionStage,
+    generate_replacement,
+)
+
+
+def make_executor(
+    environment,
+    change_adapter=None,
+    verification_adapter=None,
+    password_factory=None,
+    *,
+    bind=True,
+):
+
+    task = environment[6]
+    versions = environment[7]
+
+    if bind:
+        versions.bind(task.id)
+
+    if change_adapter is None:
+
+        change_adapter = (
+            lambda task, password:
+            ChangeOutcome.CHANGED
+        )
+
+    if verification_adapter is None:
+
+        verification_adapter = (
+            lambda task, password: True
+        )
+
+    if password_factory is None:
+
+        password_factory = (
+            lambda: REPLACEMENT
+        )
+
+    return ProtectedRotationExecutor(
+        environment[5],
+        versions,
+        environment[8],
+        environment[9],
+        change_adapter,
+        verification_adapter,
+        password_factory=password_factory,
+    )
+
+
+def test_executor_complete_rotation(environment):
+
+    executor = make_executor(environment)
+
+    task = environment[6]
+
+    report = executor.execute(task.id)
+
+    assert report.completed
+
+    assert (
+        report.status
+        == ExecutionStatus.COMPLETED
+    )
+
+    assert (
+        report.stage
+        == ExecutionStage.COMPLETE
+    )
+
+    updated = environment[2].get(
+        task.account_id
+    )
+
+    assert (
+        updated.password.get_secret_value()
+        == REPLACEMENT
+    )
+
+    assert environment[4].count() == 0
+
+    assert (
+        environment[5].get(task.id).state
+        == RotationState.COMPLETED
+    )
+
+
+def test_executor_missing_binding(environment):
+
+    executor = make_executor(
+        environment,
+        bind=False,
+    )
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert (
+        report.status
+        == ExecutionStatus.SAFETY_STOP
+    )
+
+    assert environment[4].count() == 0
+
+
+def test_executor_missing_task(environment):
+
+    executor = make_executor(environment)
+
+    report = executor.execute(
+        "missing-task"
+    )
+
+    assert (
+        report.status
+        == ExecutionStatus.SAFETY_STOP
+    )
+
+
+def test_executor_stale_version(environment):
+
+    executor = make_executor(environment)
+
+    modify_ciphertext(environment)
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert (
+        report.status
+        == ExecutionStatus.SAFETY_STOP
+    )
+
+    assert environment[4].count() == 0
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        ChangeOutcome.REJECTED,
+        ChangeOutcome.UNCERTAIN,
+        ChangeOutcome.AUTHENTICATION_REQUIRED,
+    ],
+)
+def test_executor_uncertain_change_preserved(
+    environment,
+    outcome,
+):
+
+    executor = make_executor(
+        environment,
+        change_adapter=lambda task, password: outcome,
+    )
+
+    task = environment[6]
+
+    report = executor.execute(task.id)
+
+    assert report.requires_recovery
+
+    assert report.change_outcome == outcome
+
+    assert environment[4].count() == 1
+
+    assert (
+        environment[5].get(task.id).state
+        == RotationState.RECOVERY_REQUIRED
+    )
+
+    original = environment[2].get(
+        task.account_id
+    )
+
+    assert (
+        original.password.get_secret_value()
+        == ORIGINAL
+    )
+
+
+def test_executor_verification_failure(environment):
+
+    executor = make_executor(
+        environment,
+        verification_adapter=(
+            lambda task, password: False
+        ),
+    )
+
+    task = environment[6]
+
+    report = executor.execute(task.id)
+
+    assert report.requires_recovery
+
+    assert (
+        report.stage
+        == ExecutionStage.VERIFICATION
+    )
+
+    assert environment[4].count() == 1
+
+    assert (
+        environment[5].get(task.id).state
+        == RotationState.CHANGED
+    )
+
+
+def test_executor_invalid_verification_result(
+    environment,
+):
+
+    executor = make_executor(
+        environment,
+        verification_adapter=(
+            lambda task, password: 1
+        ),
+    )
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert report.requires_recovery
+
+    assert environment[4].count() == 1
+
+
+def test_executor_invalid_change_result(
+    environment,
+):
+
+    executor = make_executor(
+        environment,
+        change_adapter=(
+            lambda task, password: None
+        ),
+    )
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert report.requires_recovery
+
+    assert environment[4].count() == 1
+
+
+def test_executor_change_adapter_exception(
+    environment,
+):
+
+    def adapter(task, password):
+
+        raise RuntimeError(
+            "Simulated adapter failure"
+        )
+
+    executor = make_executor(
+        environment,
+        change_adapter=adapter,
+    )
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert report.requires_recovery
+
+    assert environment[4].count() == 1
+
+
+def test_executor_verification_exception(
+    environment,
+):
+
+    def adapter(task, password):
+
+        raise RuntimeError(
+            "Simulated verification failure"
+        )
+
+    executor = make_executor(
+        environment,
+        verification_adapter=adapter,
+    )
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert report.requires_recovery
+
+    assert environment[4].count() == 1
+
+
+def test_executor_recovery_committed_before_change(
+    environment,
+):
+
+    def adapter(task, password):
+
+        assert environment[4].count() == 1
+
+        assert (
+            environment[5].get(task.id).state
+            == RotationState.RECOVERY_REQUIRED
+        )
+
+        recovery = environment[4].get(
+            task.id
+        )
+
+        assert (
+            recovery.replacement_password
+            .get_secret_value()
+            == password.get_secret_value()
+        )
+
+        return ChangeOutcome.CHANGED
+
+    executor = make_executor(
+        environment,
+        change_adapter=adapter,
+    )
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert report.completed
+
+
+def test_executor_same_replacement_used(
+    environment,
+):
+
+    observed = []
+
+    def change(task, password):
+
+        observed.append(password)
+
+        return ChangeOutcome.CHANGED
+
+    def verify(task, password):
+
+        return (
+            password.get_secret_value()
+            == observed[0].get_secret_value()
+        )
+
+    executor = make_executor(
+        environment,
+        change_adapter=change,
+        verification_adapter=verify,
+    )
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert report.completed
+
+
+def test_executor_original_preserved_during_verification(
+    environment,
+):
+
+    def verify(task, password):
+
+        original = environment[2].get(
+            task.account_id
+        )
+
+        assert (
+            original.password.get_secret_value()
+            == ORIGINAL
+        )
+
+        assert environment[4].count() == 1
+
+        return True
+
+    executor = make_executor(
+        environment,
+        verification_adapter=verify,
+    )
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert report.completed
+
+
+def test_executor_finalization_failure(environment):
+
+    executor = make_executor(environment)
+
+    with sqlite3.connect(
+        environment[1]
+    ) as connection:
+
+        connection.execute(
+            """
+            CREATE TRIGGER block_executor_commit
+            BEFORE UPDATE ON credentials
+            BEGIN
+                SELECT RAISE(
+                    ABORT,
+                    'Simulated commit failure'
+                );
+            END
+            """
+        )
+
+    task = environment[6]
+
+    report = executor.execute(task.id)
+
+    assert report.requires_recovery
+
+    assert (
+        report.stage
+        == ExecutionStage.FINALIZATION
+    )
+
+    assert environment[4].count() == 1
+
+    assert (
+        environment[5].get(task.id).state
+        == RotationState.VERIFIED
+    )
+
+    original = environment[2].get(
+        task.account_id
+    )
+
+    assert (
+        original.password.get_secret_value()
+        == ORIGINAL
+    )
+
+
+def test_executor_cancelled_before_staging(
+    environment,
+):
+
+    executor = make_executor(environment)
+
+    report = executor.execute(
+        environment[6].id,
+        cancellation_callback=lambda: True,
+    )
+
+    assert (
+        report.status
+        == ExecutionStatus.CANCELLED
+    )
+
+    assert environment[4].count() == 0
+
+
+def test_executor_cancelled_after_change(
+    environment,
+):
+
+    cancelled = False
+
+    def adapter(task, password):
+
+        nonlocal cancelled
+
+        cancelled = True
+
+        return ChangeOutcome.CHANGED
+
+    executor = make_executor(
+        environment,
+        change_adapter=adapter,
+    )
+
+    report = executor.execute(
+        environment[6].id,
+        cancellation_callback=lambda: cancelled,
+    )
+
+    assert report.requires_recovery
+
+    assert environment[4].count() == 1
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        None,
+        "",
+        "short",
+        123,
+        "x" * 129,
+    ],
+)
+def test_executor_invalid_generated_password(
+    environment,
+    invalid,
+):
+
+    executor = make_executor(
+        environment,
+        password_factory=lambda: invalid,
+    )
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert (
+        report.status
+        == ExecutionStatus.SAFETY_STOP
+    )
+
+    assert environment[4].count() == 0
+
+
+def test_executor_password_factory_exception(
+    environment,
+):
+
+    def factory():
+
+        raise RuntimeError(
+            "Simulated generation failure"
+        )
+
+    executor = make_executor(
+        environment,
+        password_factory=factory,
+    )
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert (
+        report.status
+        == ExecutionStatus.SAFETY_STOP
+    )
+
+    assert environment[4].count() == 0
+
+
+def test_executor_locked_vault(environment):
+
+    executor = make_executor(environment)
+
+    environment[0].lock()
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert (
+        report.status
+        == ExecutionStatus.SAFETY_STOP
+    )
+
+
+def test_executor_does_not_repeat_completed_rotation(
+    environment,
+):
+
+    executor = make_executor(environment)
+
+    task = environment[6]
+
+    first = executor.execute(task.id)
+    second = executor.execute(task.id)
+
+    assert first.completed
+
+    assert (
+        second.status
+        == ExecutionStatus.SAFETY_STOP
+    )
+
+    assert environment[4].count() == 0
+
+
+def test_executor_preserves_interrupted_rotation(
+    environment,
+):
+
+    executor = make_executor(
+        environment,
+        change_adapter=(
+            lambda task, password:
+            ChangeOutcome.UNCERTAIN
+        ),
+    )
+
+    task = environment[6]
+
+    first = executor.execute(task.id)
+    second = executor.execute(task.id)
+
+    assert first.requires_recovery
+    assert second.requires_recovery
+
+    assert environment[4].count() == 1
+
+
+def test_executor_report_excludes_passwords(
+    environment,
+):
+
+    executor = make_executor(environment)
+
+    report = executor.execute(
+        environment[6].id
+    )
+
+    assert ORIGINAL not in repr(report)
+    assert REPLACEMENT not in repr(report)
+    assert MASTER not in repr(report)
+
+
+def test_secure_replacement_generation():
+
+    passwords = {
+        generate_replacement()
+        for _ in range(100)
+    }
+
+    assert len(passwords) == 100
+
+    assert all(
+        len(password) >= 32
+        for password in passwords
+    )
