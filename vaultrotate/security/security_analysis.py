@@ -127,10 +127,24 @@ def analyze_credentials(
     *,
     include_breach=False,
     fetcher=None,
+    progress_callback=None,
+    cancellation_callback=None,
 ):
     credentials = tuple(credentials)
+    total = len(credentials)
+
+    def check_cancelled():
+        if cancellation_callback is not None:
+            cancellation_callback()
+
+    check_cancelled()
+
+    if progress_callback is not None:
+        progress_callback(0, total)
 
     reuse = analyze_password_reuse(credentials)
+
+    check_cancelled()
 
     reused_ids = {
         account.id
@@ -140,7 +154,11 @@ def analyze_credentials(
 
     reports = []
 
-    for credential in credentials:
+    for index, credential in enumerate(
+        credentials,
+        start=1,
+    ):
+        check_cancelled()
 
         password = credential.password.get_secret_value()
 
@@ -152,6 +170,8 @@ def analyze_credentials(
             ],
         )
 
+        check_cancelled()
+
         breach = None
 
         if include_breach:
@@ -159,6 +179,8 @@ def analyze_credentials(
                 password,
                 fetcher=fetcher,
             )
+
+        check_cancelled()
 
         reports.append(
             AccountSecurityReport(
@@ -173,6 +195,11 @@ def analyze_credentials(
         )
 
         del password
+
+        if progress_callback is not None:
+            progress_callback(index, total)
+
+    check_cancelled()
 
     return SecurityReport(
         accounts=tuple(reports),
