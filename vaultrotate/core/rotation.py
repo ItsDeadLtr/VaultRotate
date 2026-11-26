@@ -6,6 +6,7 @@ from uuid import uuid4
 
 class RotationState(str, Enum):
     PENDING = "Pending rotation"
+    DEFERRED = "Deferred — action required"
     GENERATED = "Password generated"
     CHANGED = "Website password changed"
     VERIFIED = "Password verified"
@@ -22,6 +23,7 @@ class RotationTransitionError(ValueError):
 
 ALLOWED_TRANSITIONS = {
     RotationState.PENDING: frozenset({
+        RotationState.DEFERRED,
         RotationState.GENERATED,
         RotationState.CANCELLED,
         RotationState.FAILED,
@@ -56,6 +58,10 @@ ALLOWED_TRANSITIONS = {
     RotationState.COMPLETED: frozenset(),
     RotationState.CANCELLED: frozenset(),
     RotationState.FAILED: frozenset(),
+    RotationState.DEFERRED: frozenset({
+        RotationState.PENDING,
+        RotationState.CANCELLED,
+    }),
 }
 
 
