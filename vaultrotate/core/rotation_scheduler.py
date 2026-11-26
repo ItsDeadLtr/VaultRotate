@@ -1,0 +1,389 @@
+from dataclasses import dataclass
+from enum import Enum
+from threading import Lock
+
+from vaultrotate.core.rotation import RotationState
+
+from vaultrotate.core.adapter_result import (
+    AdapterOutcome,
+    AdapterResult,
+)
+
+from vaultrotate.core.authentication_challenge import (
+    ChallengeType,
+    ChallengeStage,
+    RotationMode,
+    ChallengeDisposition,
+    determine_disposition,
+)
+
+
+class SchedulerError(RuntimeError):
+    pass
+
+
+class SchedulerStatus(str, Enum):
+
+    QUEUE_EXHAUSTED = "Queue exhausted"
+
+    READY_FOR_ROTATION = "Ready for protected rotation"
+
+    USER_INTERVENTION = "User intervention required"
+
+    RECOVERY_REQUIRED = "Recovery required"
+
+    SAFETY_STOP = "Safety stop"
+
+    RATE_LIMITED = "Rate limited"
+
+    CANCELLED = "Cancelled"
+
+    LIMIT_REACHED = "Batch limit reached"
+
+
+class SchedulerEventType(str, Enum):
+
+    SELECTED = "Account selected"
+
+    AUTHENTICATED = "Authentication successful"
+
+    DEFERRED = "Account deferred"
+
+    INTERVENTION_REQUIRED = "Intervention required"
+
+    SAFETY_STOP = "Safety stop"
+
+
+@dataclass(frozen=True)
+class SchedulerEvent:
+
+    task_id: str
+    account_id: str
+    event_type: SchedulerEventType
+
+
+@dataclass(frozen=True)
+class SchedulerReport:
+
+    status: SchedulerStatus
+
+    attempted: int
+
+    deferred: int
+
+    events: tuple[SchedulerEvent, ...]
+
+    ready_task_id: str | None = None
+
+
+class RotationScheduler:
+
+    def __init__(
+        self,
+        queue,
+        deferral_controller,
+        reconciler,
+        adapter,
+    ):
+
+        self._queue = queue
+        self._deferral = deferral_controller
+        self._reconciler = reconciler
+        self._adapter = adapter
+
+        self._run_lock = Lock()
+
+        if (
+            queue._repository
+            is not deferral_controller._repository
+            or queue._repository
+            is not reconciler._repository
+        ):
+            raise SchedulerError(
+                "Scheduler vault session mismatch."
+            )
+
+        if not callable(adapter):
+            raise SchedulerError(
+                "Authentication adapter must be callable."
+            )
+
+    def run(
+        self,
+        *,
+        mode=RotationMode.UNATTENDED,
+        max_accounts=100,
+        cancellation_callback=None,
+    ):
+
+        if not isinstance(mode, RotationMode):
+            raise SchedulerError(
+                "Invalid rotation mode."
+            )
+
+        if (
+            type(max_accounts) is not int
+            or not 1 <= max_accounts <= 10000
+        ):
+            raise SchedulerError(
+                "Invalid batch account limit."
+            )
+
+        if (
+            cancellation_callback is not None
+            and not callable(cancellation_callback)
+        ):
+            raise SchedulerError(
+                "Invalid cancellation callback."
+            )
+
+        if not self._run_lock.acquire(
+            blocking=False
+        ):
+            raise SchedulerError(
+                "Scheduler is already running."
+            )
+
+        try:
+
+            return self._run(
+                mode,
+                max_accounts,
+                cancellation_callback,
+            )
+
+        finally:
+
+            self._run_lock.release()
+
+    def _run(
+        self,
+        mode,
+        max_accounts,
+        cancellation_callback,
+    ):
+
+        events = []
+
+        attempted = 0
+        deferred = 0
+
+        def report(status, ready_task_id=None):
+
+            return SchedulerReport(
+                status=status,
+                attempted=attempted,
+                deferred=deferred,
+                events=tuple(events),
+                ready_task_id=ready_task_id,
+            )
+
+        def add_event(task, event_type):
+
+            events.append(
+                SchedulerEvent(
+                    task_id=task.id,
+                    account_id=task.account_id,
+                    event_type=event_type,
+                )
+            )
+
+        def cancelled():
+
+            return (
+                cancellation_callback is not None
+                and cancellation_callback()
+            )
+
+        def require_consistent_queue():
+
+            reconciliation = (
+                self._reconciler.inspect()
+            )
+
+            return not reconciliation.requires_attention
+
+        try:
+
+            while attempted < max_accounts:
+
+                if cancelled():
+                    return report(
+                        SchedulerStatus.CANCELLED
+                    )
+
+                if not require_consistent_queue():
+                    return report(
+                        SchedulerStatus.RECOVERY_REQUIRED
+                    )
+
+                task = self._queue.next_pending()
+
+                if task is None:
+
+                    return report(
+                        SchedulerStatus.QUEUE_EXHAUSTED
+                    )
+
+                if task.state != RotationState.PENDING:
+
+                    return report(
+                        SchedulerStatus.SAFETY_STOP
+                    )
+
+                add_event(
+                    task,
+                    SchedulerEventType.SELECTED,
+                )
+
+                attempted += 1
+
+                result = self._adapter(task)
+
+                if not isinstance(
+                    result,
+                    AdapterResult,
+                ):
+
+                    add_event(
+                        task,
+                        SchedulerEventType.SAFETY_STOP,
+                    )
+
+                    return report(
+                        SchedulerStatus.SAFETY_STOP
+                    )
+
+                if result.outcome in {
+                    AdapterOutcome.ERROR,
+                    AdapterOutcome.UNCERTAIN,
+                }:
+
+                    add_event(
+                        task,
+                        SchedulerEventType.SAFETY_STOP,
+                    )
+
+                    return report(
+                        SchedulerStatus.SAFETY_STOP
+                    )
+
+                if not require_consistent_queue():
+                    return report(
+                        SchedulerStatus.RECOVERY_REQUIRED
+                    )
+
+                current = self._queue.get(task.id)
+
+                if current != task:
+
+                    add_event(
+                        task,
+                        SchedulerEventType.SAFETY_STOP,
+                    )
+
+                    return report(
+                        SchedulerStatus.SAFETY_STOP
+                    )
+
+                if cancelled():
+                    return report(
+                        SchedulerStatus.CANCELLED
+                    )
+
+                if (
+                    result.outcome
+                    == AdapterOutcome.AUTHENTICATED
+                ):
+
+                    add_event(
+                        task,
+                        SchedulerEventType.AUTHENTICATED,
+                    )
+
+                    return report(
+                        SchedulerStatus.READY_FOR_ROTATION,
+                        ready_task_id=task.id,
+                    )
+
+                disposition = determine_disposition(
+                    result.challenge_type,
+                    result.stage,
+                    mode,
+                )
+
+                if (
+                    disposition
+                    == ChallengeDisposition.RECOVERY
+                ):
+
+                    add_event(
+                        task,
+                        SchedulerEventType.SAFETY_STOP,
+                    )
+
+                    return report(
+                        SchedulerStatus.RECOVERY_REQUIRED
+                    )
+
+                if (
+                    disposition
+                    == ChallengeDisposition.PAUSE
+                ):
+
+                    add_event(
+                        task,
+                        SchedulerEventType.INTERVENTION_REQUIRED,
+                    )
+
+                    return report(
+                        SchedulerStatus.USER_INTERVENTION
+                    )
+
+                if result.stage not in {
+                    ChallengeStage.LOGIN,
+                    ChallengeStage.PRE_CHANGE,
+                }:
+
+                    return report(
+                        SchedulerStatus.RECOVERY_REQUIRED
+                    )
+
+                self._deferral.defer(
+                    task.id,
+                    result.challenge_type,
+                    result.stage,
+                    mode,
+                )
+
+                deferred += 1
+
+                add_event(
+                    task,
+                    SchedulerEventType.DEFERRED,
+                )
+
+                if (
+                    result.challenge_type
+                    == ChallengeType.RATE_LIMITED
+                ):
+
+                    return report(
+                        SchedulerStatus.RATE_LIMITED
+                    )
+
+                if mode == RotationMode.ATTENDED:
+
+                    return report(
+                        SchedulerStatus.USER_INTERVENTION
+                    )
+
+            return report(
+                SchedulerStatus.LIMIT_REACHED
+            )
+
+        except Exception:
+
+            return report(
+                SchedulerStatus.SAFETY_STOP
+            )
