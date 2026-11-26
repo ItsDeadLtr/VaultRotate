@@ -106,8 +106,9 @@ def test_report_counts(report):
 
     assert report.total == 4
     assert report.two_factor_count == 2
+    assert report.human_verification_count == 2
     assert report.recovery_count == 1
-    assert report.other_count == 1
+    assert report.other_count == 0
 
 
 def test_all_actions_filter(report):
@@ -145,9 +146,16 @@ def test_other_actions_filter(report):
         ActionRequiredFilter.OTHER
     )
 
-    assert len(results) == 1
+    assert len(results) == 0
 
-    assert results[0].name == "Demo Shopping"
+    human_verification = report.filtered(
+        ActionRequiredFilter.HUMAN_VERIFICATION
+    )
+
+    assert len(human_verification) == 2
+    assert any(item.name == "Demo Shopping" for item in human_verification)
+    assert all(item.is_human_verification for item in human_verification)
+    assert sum(item.requires_recovery for item in human_verification) == 1
 
 
 def test_case_insensitive_search(report):
@@ -252,14 +260,11 @@ def test_dashboard_load(qtbot, report):
     )
 
     assert page.table.rowCount() == 4
-
     assert page.total_label.text() == "4"
-
     assert page.two_factor_label.text() == "2"
-
+    assert page.human_verification_label.text() == "2"
     assert page.recovery_label.text() == "1"
-
-    assert page.other_label.text() == "1"
+    assert page.other_label.text() == "0"
 
 
 def test_dashboard_search(qtbot, report):
@@ -302,10 +307,7 @@ def test_dashboard_two_factor_filter(
     assert page.table.rowCount() == 2
 
 
-def test_dashboard_recovery_filter(
-    qtbot,
-    report,
-):
+def test_dashboard_recovery_filter(qtbot, report):
 
     page = ActionRequiredPage()
 
@@ -315,9 +317,22 @@ def test_dashboard_recovery_filter(
         FakeService(report)
     )
 
-    page.filter_combo.setCurrentIndex(2)
+    index = page.filter_combo.findText(
+        ActionRequiredFilter.RECOVERY.value
+    )
+
+    assert index >= 0
+
+    page.filter_combo.setCurrentIndex(index)
 
     assert page.table.rowCount() == 1
+
+    assert (
+        ActionRequiredFilter(
+            page.filter_combo.currentData()
+        )
+        == ActionRequiredFilter.RECOVERY
+    )
 
 
 def test_dashboard_other_actions_filter(

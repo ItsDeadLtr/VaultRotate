@@ -2,6 +2,10 @@ from vaultrotate.core.action_required_service import (
     ActionRequiredService,
 )
 
+from vaultrotate.core.rotation_resumption import (
+    RotationResumptionController,
+)
+
 from vaultrotate.storage.recovery_journal import (
     RecoveryJournal,
 )
@@ -14,11 +18,14 @@ from vaultrotate.storage.intervention_repository import (
     InterventionRepository,
 )
 
+from vaultrotate.storage.rotation_version import (
+    RotationVersionStore,
+)
+
 
 def create_action_required_service(vault):
 
     if not vault.is_unlocked:
-
         raise PermissionError(
             "The vault must be unlocked."
         )
@@ -30,10 +37,7 @@ def create_action_required_service(vault):
 
     journal.initialize()
 
-    repository = RotationRepository(
-        journal
-    )
-
+    repository = RotationRepository(journal)
     repository.initialize()
 
     interventions = InterventionRepository(
@@ -43,7 +47,22 @@ def create_action_required_service(vault):
 
     interventions.initialize()
 
+    versions = RotationVersionStore(
+        journal,
+        repository,
+    )
+
+    versions.initialize()
+
+    resumption = RotationResumptionController(
+        journal,
+        repository,
+        interventions,
+        versions,
+    )
+
     return ActionRequiredService(
         vault,
         interventions,
+        resumption,
     )

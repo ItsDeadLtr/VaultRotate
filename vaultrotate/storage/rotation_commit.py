@@ -1,3 +1,8 @@
+from vaultrotate.storage.rotation_state_guard import (
+    require_legacy_commit_allowed,
+    RotationStateGuardError,
+)
+
 from datetime import datetime, timezone
 
 from vaultrotate.core.models import Credential
@@ -44,6 +49,19 @@ class RotationCommitter:
             connection.execute(
                 "BEGIN IMMEDIATE"
             )
+
+            try:
+
+                require_legacy_commit_allowed(
+                    connection,
+                    task,
+                )
+
+            except RotationStateGuardError as error:
+
+                raise RotationCommitError(
+                    str(error)
+                ) from None
 
             recovery = connection.execute(
                 """

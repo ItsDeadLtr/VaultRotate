@@ -1,3 +1,5 @@
+from vaultrotate.core.protected_rotation import ProtectedRotation
+
 import sqlite3
 
 import pytest
@@ -153,16 +155,28 @@ def test_missing_task_rejected(environment):
 
 def test_non_pending_task_rejected(environment):
 
-    queue = environment[5]
+    journal = environment[3]
+    repository = environment[4]
     task = environment[6]
     versions = environment[7]
 
-    queue.advance(
-        task.id,
-        RotationState.GENERATED,
+    versions.bind(task.id)
+
+    lifecycle = ProtectedRotation(
+        journal,
+        repository,
+        versions,
     )
 
+    lifecycle.stage_replacement(
+        task.id,
+        "Dummy-Replacement-Password!2026",
+    )
+
+    assert repository.get(task.id).state == RotationState.GENERATED
+
     with pytest.raises(RotationVersionError):
+
         versions.bind(task.id)
 
 

@@ -1,3 +1,9 @@
+import sqlite3
+
+
+from vaultrotate.core.protected_rotation import ProtectedRotation
+from vaultrotate.storage.rotation_version import RotationVersionStore
+
 import pytest
 
 from pydantic import SecretStr
@@ -248,7 +254,18 @@ def test_cancelled_with_recovery_blocks_delete(
         REPLACEMENT,
     )
 
-    queue.cancel(task.id)
+    # Deliberately simulate a cancelled task retaining recovery.
+    with sqlite3.connect(environment[0].path) as connection:
+
+        connection.execute(
+            "UPDATE rotation_tasks SET state = ? WHERE id = ?",
+            (RotationState.CANCELLED.value, task.id),
+        )
+
+    protection = store.get_protection(credential.id)
+
+    assert ProtectionReason.PENDING_RECOVERY in protection.reasons
+    assert ProtectionReason.ACTIVE_ROTATION not in protection.reasons
 
     with pytest.raises(CredentialGuardError):
 
@@ -349,10 +366,7 @@ def test_authorized_atomic_rotation_allowed(
 
     task = queue.add(credential.id, 100)
 
-    lifecycle = RotationLifecycle(
-        queue,
-        journal,
-    )
+    lifecycle = build_protected_lifecycle(journal, repository, task)
 
     lifecycle.stage_replacement(
         task.id,
@@ -393,7 +407,7 @@ def test_completed_rotation_allows_update(
 
     task = queue.add(credential.id, 100)
 
-    lifecycle = RotationLifecycle(queue, journal)
+    lifecycle = build_protected_lifecycle(journal, repository, task)
 
     lifecycle.stage_replacement(
         task.id,
@@ -501,3 +515,21 @@ def test_legacy_vault_compatibility(tmp_path):
 
     finally:
         vault.lock()
+
+
+def build_protected_lifecycle(journal, repository, task):
+
+    versions = RotationVersionStore(
+        journal,
+        repository,
+    )
+
+    versions.initialize()
+    versions.bind(task.id)
+
+    return ProtectedRotation(
+        journal,
+        repository,
+        versions,
+    )
+

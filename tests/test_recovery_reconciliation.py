@@ -1,3 +1,7 @@
+
+from vaultrotate.core.protected_rotation import ProtectedRotation
+from vaultrotate.storage.rotation_version import RotationVersionStore
+
 import sqlite3
 
 import pytest
@@ -72,10 +76,7 @@ def environment(tmp_path):
         100,
     )
 
-    lifecycle = RotationLifecycle(
-        queue,
-        journal,
-    )
+    lifecycle = build_protected_lifecycle(journal, repository, task)
 
     reconciler = RecoveryReconciler(
         journal,
@@ -204,10 +205,14 @@ def test_missing_recovery_detected(environment):
     task = environment[7]
     queue = environment[6]
 
-    queue.advance(
-        task.id,
-        RotationState.GENERATED,
-    )
+    stage(environment)
+
+    with sqlite3.connect(environment[1]) as connection:
+
+        connection.execute(
+            "DELETE FROM recovery_journal WHERE task_id = ?",
+            (task.id,),
+        )
 
     report = environment[9].inspect()
 
@@ -343,7 +348,13 @@ def test_terminal_task_with_recovery(environment):
     queue = environment[6]
     task = environment[7]
 
-    queue.cancel(task.id)
+    # Deliberately simulate an inconsistent persisted state.
+    with sqlite3.connect(environment[1]) as connection:
+
+        connection.execute(
+            "UPDATE rotation_tasks SET state = ? WHERE id = ?",
+            (RotationState.CANCELLED.value, task.id),
+        )
 
     report = environment[9].inspect()
 
@@ -489,3 +500,21 @@ def test_repeat_inspection_is_consistent(environment):
     second = reconciler.inspect()
 
     assert first == second
+
+
+def build_protected_lifecycle(journal, repository, task):
+
+    versions = RotationVersionStore(
+        journal,
+        repository,
+    )
+
+    versions.initialize()
+    versions.bind(task.id)
+
+    return ProtectedRotation(
+        journal,
+        repository,
+        versions,
+    )
+

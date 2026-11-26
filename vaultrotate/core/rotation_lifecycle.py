@@ -1,3 +1,5 @@
+from vaultrotate.core.rotation_queue import RotationQueue
+
 from vaultrotate.core.rotation import (
     RotationState,
 )
@@ -14,6 +16,12 @@ class RotationLifecycleError(RuntimeError):
 class RotationLifecycle:
 
     def __init__(self, queue, journal):
+        if not isinstance(queue, RotationQueue):
+
+            raise RotationLifecycleError(
+                "Legacy controllers require an in-memory queue."
+            )
+
         self._queue = queue
         self._journal = journal
 

@@ -1,3 +1,4 @@
+from vaultrotate.ui.backup_verify_dialog import BackupVerifyDialog
 from datetime import datetime
 from pathlib import Path
 
@@ -25,6 +26,10 @@ class BackupController:
         )
 
         self.menu.addAction(self.backup_action)
+
+        self.verify_action = QAction("Verify Encrypted Backup", window)
+        self.verify_action.triggered.connect(self.verify_backup_file)
+        self.menu.addAction(self.verify_action)
 
     def create_backup(self):
         if not self.vault.is_unlocked:
@@ -82,3 +87,8 @@ class BackupController:
             "Keep your master password safe. It is required "
             "to access the backup.",
         )
+
+    def verify_backup_file(self):
+        if self.vault.is_unlocked:
+            dialog = BackupVerifyDialog(self.window)
+            dialog.exec()

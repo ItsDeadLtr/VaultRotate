@@ -125,7 +125,11 @@ def test_active_states_protected(
     task = queue.add(ACCOUNT, 100)
 
     for state in states:
-        queue.advance(task.id, state)
+        set_test_rotation_state(
+            environment[1],
+            task.id,
+            state,
+        )
 
     assert inspect(environment).is_protected
 
@@ -169,7 +173,11 @@ def test_completed_rotation_unprotected(
         RotationState.SAVED,
         RotationState.COMPLETED,
     ]:
-        queue.advance(task.id, state)
+        set_test_rotation_state(
+            environment[1],
+            task.id,
+            state,
+        )
 
     assert not inspect(environment).is_protected
 
@@ -209,7 +217,16 @@ def test_cancelled_task_with_recovery_protected(
         REPLACEMENT,
     )
 
-    queue.cancel(task.id)
+    set_test_rotation_state(
+        environment[1],
+        task.id,
+        RotationState.CANCELLED,
+    )
+
+    protection = inspect(environment)
+
+    assert ProtectionReason.PENDING_RECOVERY in protection.reasons
+    assert ProtectionReason.ACTIVE_ROTATION not in protection.reasons
 
     assert inspect(environment).is_protected
 
@@ -387,3 +404,19 @@ def test_inspection_preserves_rotation_state(
     inspect(environment)
 
     assert queue.get(task.id) == task
+
+
+def set_test_rotation_state(path, task_id, state):
+
+    # Test-only fixture construction.
+    # Never use this to perform a real rotation.
+
+    with sqlite3.connect(path) as connection:
+
+        result = connection.execute(
+            "UPDATE rotation_tasks SET state = ? WHERE id = ?",
+            (state.value, task_id),
+        )
+
+        assert result.rowcount == 1
+

@@ -137,14 +137,16 @@ def test_priority_order(environment):
 
 
 def test_update_state(environment):
+
     *_, repository = environment
 
     original = task()
+
     repository.add(original)
 
     updated = transition(
         original,
-        RotationState.GENERATED,
+        RotationState.CANCELLED,
     )
 
     repository.update(original, updated)
@@ -172,24 +174,30 @@ def test_invalid_transition(environment):
 
 
 def test_stale_update_rejected(environment):
+
     *_, repository = environment
 
     original = task()
+
     repository.add(original)
-
-    generated = transition(
-        original,
-        RotationState.GENERATED,
-    )
-
-    repository.update(original, generated)
 
     cancelled = cancel_rotation(original)
 
-    with pytest.raises(RotationRepositoryError):
-        repository.update(original, cancelled)
+    repository.update(original, cancelled)
 
-    assert repository.get(original.id) == generated
+    stale_failure = transition(
+        original,
+        RotationState.FAILED,
+    )
+
+    with pytest.raises(RotationRepositoryError):
+
+        repository.update(
+            original,
+            stale_failure,
+        )
+
+    assert repository.get(original.id) == cancelled
 
 
 def test_identity_change_rejected(environment):

@@ -17,11 +17,8 @@ class RotationSessionError(RuntimeError):
 class SessionState(str, Enum):
 
     IDLE = "Idle"
-
     AUTHORIZED = "Authorized"
-
     RUNNING = "Running"
-
     CANCELLING = "Cancelling"
 
 
@@ -33,8 +30,12 @@ class BatchAuthorization:
     preferences: RotationPreferences
 
     issued_at: float
-
     expires_at: float
+
+    session_epoch: int = field(
+        default=-1,
+        repr=False,
+    )
 
 
 class RotationSessionController:
@@ -69,44 +70,77 @@ class RotationSessionController:
             )
 
         self._vault = vault
-
         self._preferences = preferences_store
-
         self._engine = batch_engine
-
         self._clock = clock
 
         self._lock = Lock()
-
         self._cancel_event = Event()
 
         self._authorization = None
+        self._running_epoch = None
 
         self._state = SessionState.IDLE
 
     def _require_unlocked(self):
 
-        if not self._vault.is_unlocked:
+        epoch, unlocked = (
+            self._vault.session_snapshot()
+        )
+
+        if not unlocked:
 
             raise RotationSessionError(
                 "Vault must be unlocked."
             )
 
+        return epoch
+
+    def _require_current_session(self, epoch):
+
+        if not self._vault.is_current_session(epoch):
+
+            raise RotationSessionError(
+                "Vault session changed. "
+                "New confirmation required."
+            )
+
     def _clear_authorization(self):
 
         self._authorization = None
-
         self._state = SessionState.IDLE
 
     def _expire_authorization(self):
 
+        authorization = self._authorization
+
+        if authorization is None:
+            return
+
         if (
-            self._authorization is not None
-            and self._clock()
-            >= self._authorization.expires_at
+            self._clock() >= authorization.expires_at
+            or not self._vault.is_current_session(
+                authorization.session_epoch
+            )
         ):
 
             self._clear_authorization()
+
+    def _check_running_session(self):
+
+        if self._state not in {
+            SessionState.RUNNING,
+            SessionState.CANCELLING,
+        }:
+
+            return
+
+        if not self._vault.is_current_session(
+            self._running_epoch
+        ):
+
+            self._cancel_event.set()
+            self._state = SessionState.CANCELLING
 
     @property
     def state(self):
@@ -114,6 +148,7 @@ class RotationSessionController:
         with self._lock:
 
             self._expire_authorization()
+            self._check_running_session()
 
             return self._state
 
@@ -136,6 +171,7 @@ class RotationSessionController:
         with self._lock:
 
             self._expire_authorization()
+            self._check_running_session()
 
             if self._state in {
                 SessionState.RUNNING,
@@ -148,11 +184,13 @@ class RotationSessionController:
 
             self._clear_authorization()
 
-            self._require_unlocked()
+            epoch = self._require_unlocked()
 
             preferences = self._preferences.load()
 
             now = self._clock()
+
+            self._require_current_session(epoch)
 
             authorization = BatchAuthorization(
                 token=secrets.token_urlsafe(32),
@@ -161,10 +199,12 @@ class RotationSessionController:
                 expires_at=(
                     now + self.AUTHORIZATION_TTL
                 ),
+                session_epoch=epoch,
             )
 
-            self._authorization = authorization
+            self._require_current_session(epoch)
 
+            self._authorization = authorization
             self._state = SessionState.AUTHORIZED
 
             return authorization
@@ -179,7 +219,6 @@ class RotationSessionController:
             }:
 
                 self._cancel_event.set()
-
                 self._state = SessionState.CANCELLING
 
                 return
@@ -190,13 +229,14 @@ class RotationSessionController:
 
         with self._lock:
 
+            self._expire_authorization()
+
             if self._state in {
                 SessionState.RUNNING,
                 SessionState.CANCELLING,
             }:
 
                 self._cancel_event.set()
-
                 self._state = SessionState.CANCELLING
 
                 return True
@@ -211,10 +251,17 @@ class RotationSessionController:
 
     def _should_cancel(self):
 
-        return (
-            self._cancel_event.is_set()
-            or not self._vault.is_unlocked
-        )
+        with self._lock:
+
+            self._check_running_session()
+
+            return (
+                self._cancel_event.is_set()
+                or self._state != SessionState.RUNNING
+                or not self._vault.is_current_session(
+                    self._running_epoch
+                )
+            )
 
     def run(self, authorization):
 
@@ -230,8 +277,7 @@ class RotationSessionController:
 
             expected = self._authorization
 
-            # Consume the authorization even if
-            # validation or execution fails.
+            # Authorizations are always single-use.
 
             self._clear_authorization()
 
@@ -249,6 +295,10 @@ class RotationSessionController:
                     "Invalid batch authorization."
                 )
 
+            self._require_current_session(
+                expected.session_epoch
+            )
+
             current_preferences = (
                 self._preferences.load()
             )
@@ -263,20 +313,32 @@ class RotationSessionController:
                     "New confirmation required."
                 )
 
-            if (
-                self._clock()
-                >= expected.expires_at
-            ):
+            if self._clock() >= expected.expires_at:
 
                 raise RotationSessionError(
                     "Batch authorization expired."
                 )
 
+            self._require_current_session(
+                expected.session_epoch
+            )
+
             self._cancel_event.clear()
+
+            self._running_epoch = (
+                expected.session_epoch
+            )
 
             self._state = SessionState.RUNNING
 
         try:
+
+            if self._should_cancel():
+
+                raise RotationSessionError(
+                    "Rotation session became invalid "
+                    "before execution."
+                )
 
             return self._engine.run(
                 mode=expected.preferences.mode,
@@ -293,6 +355,7 @@ class RotationSessionController:
             with self._lock:
 
                 self._authorization = None
+                self._running_epoch = None
 
                 self._cancel_event.clear()
 

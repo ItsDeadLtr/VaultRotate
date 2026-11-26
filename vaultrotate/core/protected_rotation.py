@@ -1,3 +1,8 @@
+from vaultrotate.storage.intervention_guard import (
+    require_no_pending_intervention,
+    InterventionGuardError,
+)
+
 from datetime import datetime, timezone
 
 from vaultrotate.core.rotation import (
@@ -139,6 +144,21 @@ class ProtectedRotation:
                 RotationState.PENDING,
             )
 
+            try:
+
+                require_no_pending_intervention(
+                    connection,
+                    self._journal._require_key(),
+                    task.id,
+                    task.account_id,
+                )
+
+            except InterventionGuardError as error:
+
+                raise ProtectedRotationError(
+                    str(error)
+                ) from None
+
             self._versions.require_current(
                 connection,
                 task.id,
@@ -208,6 +228,21 @@ class ProtectedRotation:
                 task,
                 RotationState.GENERATED,
             )
+
+            try:
+
+                require_no_pending_intervention(
+                    connection,
+                    self._journal._require_key(),
+                    task.id,
+                    task.account_id,
+                )
+
+            except InterventionGuardError as error:
+
+                raise ProtectedRotationError(
+                    str(error)
+                ) from None
 
             self._versions.require_current(
                 connection,

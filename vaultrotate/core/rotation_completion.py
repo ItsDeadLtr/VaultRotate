@@ -1,3 +1,5 @@
+from vaultrotate.core.rotation_queue import RotationQueue
+
 from vaultrotate.core.rotation import (
     RotationState,
 )
@@ -10,6 +12,12 @@ class RotationCompletionError(RuntimeError):
 class RotationCompletion:
 
     def __init__(self, queue, journal, committer):
+        if not isinstance(queue, RotationQueue):
+
+            raise RotationCompletionError(
+                "Legacy controllers require an in-memory queue."
+            )
+
         self._queue = queue
         self._journal = journal
         self._committer = committer

@@ -180,7 +180,8 @@ def test_real_two_factor_count(environment):
 
     assert report.total == 3
     assert report.two_factor_count == 2
-    assert report.other_count == 1
+    assert report.human_verification_count == 1
+    assert report.other_count == 0
     assert report.recovery_count == 0
 
 

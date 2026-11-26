@@ -1,3 +1,7 @@
+
+from vaultrotate.core.protected_rotation import ProtectedRotation
+from vaultrotate.storage.rotation_version import RotationVersionStore
+
 import sqlite3
 
 import pytest
@@ -71,10 +75,7 @@ def environment(tmp_path):
         100,
     )
 
-    lifecycle = RotationLifecycle(
-        queue,
-        journal,
-    )
+    lifecycle = build_protected_lifecycle(journal, repository, task)
 
     committer = PersistentRotationCommitter(
         journal,
@@ -430,3 +431,21 @@ def test_missing_credential_preserves_recovery(
         queue.get(task.id).state
         == RotationState.VERIFIED
     )
+
+
+def build_protected_lifecycle(journal, repository, task):
+
+    versions = RotationVersionStore(
+        journal,
+        repository,
+    )
+
+    versions.initialize()
+    versions.bind(task.id)
+
+    return ProtectedRotation(
+        journal,
+        repository,
+        versions,
+    )
+

@@ -1,3 +1,9 @@
+
+from vaultrotate.core.protected_rotation import ProtectedRotation
+from vaultrotate.storage.rotation_version import RotationVersionStore
+
+from vaultrotate.storage.credentials import CredentialStore
+
 import pytest
 
 from vaultrotate.core.models import Credential
@@ -124,17 +130,19 @@ def test_next_pending(environment):
 
 
 def test_advance_task(environment):
+
     *_, queue = environment
 
     task = queue.add("dummy-account", 100)
 
-    updated = queue.advance(
-        task.id,
-        RotationState.GENERATED,
-    )
+    with pytest.raises(RotationRepositoryError):
 
-    assert updated.state == RotationState.GENERATED
-    assert queue.get(task.id) == updated
+        queue.advance(
+            task.id,
+            RotationState.GENERATED,
+        )
+
+    assert queue.get(task.id) == task
 
 
 def test_invalid_transition(environment):
@@ -172,15 +180,24 @@ def test_fail_task(environment):
 
 
 def test_statistics(environment):
-    *_, queue = environment
+
+    vault, path, journal, repository, queue = environment
+
+    create_test_account(environment, "first")
 
     first = queue.add("first", 100)
     second = queue.add("second", 80)
     queue.add("third", 50)
 
-    queue.advance(
+    lifecycle = build_protected_lifecycle(
+        journal,
+        repository,
+        first,
+    )
+
+    lifecycle.stage_replacement(
         first.id,
-        RotationState.GENERATED,
+        REPLACEMENT,
     )
 
     queue.cancel(second.id)
@@ -206,37 +223,49 @@ def test_reopen_queue(environment):
 
 
 def test_restart_persistence(environment):
-    vault, path, _, _, queue = environment
+
+    vault, path, journal, repository, queue = environment
+
+    create_test_account(
+        environment,
+        "dummy-account",
+    )
 
     task = queue.add("dummy-account", 100)
 
-    updated = queue.advance(
+    lifecycle = build_protected_lifecycle(
+        journal,
+        repository,
+        task,
+    )
+
+    updated = lifecycle.stage_replacement(
         task.id,
-        RotationState.GENERATED,
+        REPLACEMENT,
     )
 
     vault.lock()
 
     reopened = Vault(path)
-    reopened.unlock(MASTER)
+
+    assert reopened.unlock(MASTER)
 
     try:
+
         journal = RecoveryJournal(
             reopened,
             path,
         )
 
-        repository = RotationRepository(
-            journal
-        )
+        repository = RotationRepository(journal)
 
-        restored = PersistentRotationQueue(
-            repository
-        )
+        restored = PersistentRotationQueue(repository)
 
         assert restored.get(task.id) == updated
+        assert journal.count() == 1
 
     finally:
+
         reopened.lock()
 
 
@@ -265,12 +294,11 @@ def test_recovery_blocks_duplicate(environment):
 def test_lifecycle_staging(environment):
     _, _, journal, _, queue = environment
 
+    create_test_account(environment, "dummy-account")
+
     task = queue.add("dummy-account", 100)
 
-    lifecycle = RotationLifecycle(
-        queue,
-        journal,
-    )
+    lifecycle = build_protected_lifecycle(journal, environment[3], task)
 
     lifecycle.stage_replacement(
         task.id,
@@ -288,12 +316,11 @@ def test_lifecycle_staging(environment):
 def test_lifecycle_recovery_state(environment):
     _, _, journal, _, queue = environment
 
+    create_test_account(environment, "dummy-account")
+
     task = queue.add("dummy-account", 100)
 
-    lifecycle = RotationLifecycle(
-        queue,
-        journal,
-    )
+    lifecycle = build_protected_lifecycle(journal, environment[3], task)
 
     lifecycle.stage_replacement(
         task.id,
@@ -311,12 +338,11 @@ def test_lifecycle_recovery_state(environment):
 def test_lifecycle_verification(environment):
     _, _, journal, _, queue = environment
 
+    create_test_account(environment, "dummy-account")
+
     task = queue.add("dummy-account", 100)
 
-    lifecycle = RotationLifecycle(
-        queue,
-        journal,
-    )
+    lifecycle = build_protected_lifecycle(journal, environment[3], task)
 
     lifecycle.stage_replacement(
         task.id,
@@ -380,3 +406,39 @@ def test_population_duplicate_prevention(
     assert len(first) == 1
     assert second == ()
     assert len(queue) == 1
+
+
+def build_protected_lifecycle(journal, repository, task):
+
+    versions = RotationVersionStore(
+        journal,
+        repository,
+    )
+
+    versions.initialize()
+    versions.bind(task.id)
+
+    return ProtectedRotation(
+        journal,
+        repository,
+        versions,
+    )
+
+
+
+def create_test_account(environment, account_id):
+
+    vault = environment[0]
+
+    credential = Credential(
+        id=account_id,
+        name="Dummy Rotation Account",
+        url="https://example.invalid",
+        username="dummy-user",
+        password="Dummy-Original-Password!2026",
+    )
+
+    CredentialStore(vault).add(credential)
+
+    return credential
+

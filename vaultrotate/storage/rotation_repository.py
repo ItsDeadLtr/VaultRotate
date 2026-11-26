@@ -1,3 +1,13 @@
+from vaultrotate.storage.rotation_state_guard import (
+    require_generic_transition_allowed,
+    RotationStateGuardError,
+)
+
+from vaultrotate.storage.intervention_guard import (
+    require_no_pending_intervention,
+    InterventionGuardError,
+)
+
 import sqlite3
 
 from datetime import datetime
@@ -202,11 +212,50 @@ class RotationRepository:
             )
 
         # Validate the state transition independently.
+        if (
+            previous.state == RotationState.DEFERRED
+            or updated.state == RotationState.DEFERRED
+        ):
+
+            raise RotationRepositoryError(
+                "Deferred rotations require an atomic "
+                "authentication intervention operation."
+            )
+
         transition(previous, updated.state)
 
         with self._journal._connection() as connection:
 
             connection.execute("BEGIN IMMEDIATE")
+
+            try:
+
+                require_no_pending_intervention(
+                    connection,
+                    self._journal._require_key(),
+                    previous.id,
+                    previous.account_id,
+                )
+
+            except InterventionGuardError as error:
+
+                raise RotationRepositoryError(
+                    str(error)
+                ) from None
+
+            try:
+
+                require_generic_transition_allowed(
+                    connection,
+                    previous,
+                    updated,
+                )
+
+            except RotationStateGuardError as error:
+
+                raise RotationRepositoryError(
+                    str(error)
+                ) from None
 
             result = connection.execute(
                 """

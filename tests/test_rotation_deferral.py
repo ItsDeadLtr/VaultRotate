@@ -1,3 +1,7 @@
+
+from vaultrotate.core.protected_rotation import ProtectedRotation
+from vaultrotate.storage.rotation_version import RotationVersionStore
+
 import sqlite3
 
 import pytest
@@ -330,10 +334,18 @@ def test_generated_rotation_not_deferred(environment):
 
     task = environment[7]
 
-    environment[6].advance(
-        task.id,
-        RotationState.GENERATED,
+    lifecycle = build_protected_lifecycle(
+        environment[4],
+        environment[5],
+        task,
     )
+
+    lifecycle.stage_replacement(
+        task.id,
+        "Dummy-Replacement-Password!2026",
+    )
+
+    assert environment[4].count() == 1
 
     with pytest.raises(RotationDeferralError):
 
@@ -814,3 +826,21 @@ def test_pending_intervention_state_mismatch(
     assert not verify_deferral_backup(
         environment
     ).valid
+
+
+def build_protected_lifecycle(journal, repository, task):
+
+    versions = RotationVersionStore(
+        journal,
+        repository,
+    )
+
+    versions.initialize()
+    versions.bind(task.id)
+
+    return ProtectedRotation(
+        journal,
+        repository,
+        versions,
+    )
+
