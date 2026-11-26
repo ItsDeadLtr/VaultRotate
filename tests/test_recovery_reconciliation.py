@@ -328,10 +328,7 @@ def test_completed_rotation_consistent(environment):
     repository = environment[5]
     task = environment[7]
 
-    committer = PersistentRotationCommitter(
-        journal,
-        repository,
-    )
+    committer = PersistentRotationCommitter(journal, repository, RotationVersionStore(journal, repository))
 
     committer.finalize(task.id)
 

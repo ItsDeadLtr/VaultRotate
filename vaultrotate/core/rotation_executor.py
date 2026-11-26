@@ -1,3 +1,10 @@
+from vaultrotate.storage.rotation_lock import ownership_cancellation_callback
+
+from vaultrotate.storage.rotation_lock import (
+    rotation_execution_lock,
+    RotationLockError,
+)
+
 import secrets
 
 from dataclasses import dataclass
@@ -134,6 +141,7 @@ class ProtectedRotationExecutor:
         task_id,
         *,
         cancellation_callback=None,
+        _lease=None,
     ):
 
         if (
@@ -164,10 +172,15 @@ class ProtectedRotationExecutor:
 
         try:
 
-            return self._execute(
-                task_id,
-                cancellation_callback,
-            )
+            try:
+                with rotation_execution_lock(self._versions._journal._path, lease=_lease, vault=self._versions._journal._vault) as lease:
+                    return self._execute(
+                        task_id,
+                        ownership_cancellation_callback(lease, self._versions._journal._path, self._versions._journal._vault, cancellation_callback),
+                    )
+
+            except RotationLockError as error:
+                raise RotationExecutorError(str(error)) from None
 
         finally:
 

@@ -1,3 +1,11 @@
+from vaultrotate.storage.credential_version import (
+    CredentialVersionError,
+)
+from vaultrotate.storage.rotation_version import (
+    RotationVersionStore,
+    RotationVersionError,
+)
+
 from datetime import datetime, timezone
 
 from vaultrotate.core.models import Credential
@@ -21,7 +29,7 @@ from vaultrotate.storage.rotation_commit import (
 
 class PersistentRotationCommitter:
 
-    def __init__(self, journal, repository, versions=None):
+    def __init__(self, journal, repository, versions):
         if repository._journal is not journal:
             raise RotationCommitError(
                 "Repository and journal must share "
@@ -30,7 +38,11 @@ class PersistentRotationCommitter:
 
         self._journal = journal
         self._repository = repository
-        if versions is not None and (versions._journal is not journal or versions._repository is not repository):
+        if (
+            not isinstance(versions, RotationVersionStore)
+            or versions._journal is not journal
+            or versions._repository is not repository
+        ):
             raise RotationCommitError("Version store session mismatch.")
         self._versions = versions
 
@@ -105,8 +117,23 @@ class PersistentRotationCommitter:
                     "Recovery account identity mismatch."
                 )
 
-            if self._versions is not None:
-                self._versions.require_current(connection, task.id, task.account_id)
+            try:
+
+                self._versions.require_current(
+                    connection,
+                    task.id,
+                    task.account_id,
+                )
+
+            except (
+                CredentialVersionError,
+                RotationVersionError,
+            ):
+
+                raise RotationCommitError(
+                    "Credential version validation failed. "
+                    "Recovery information has been preserved."
+                ) from None
 
             record = decrypt_recovery(
                 key,

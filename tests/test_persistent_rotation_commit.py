@@ -77,10 +77,7 @@ def environment(tmp_path):
 
     lifecycle = build_protected_lifecycle(journal, repository, task)
 
-    committer = PersistentRotationCommitter(
-        journal,
-        repository,
-    )
+    committer = PersistentRotationCommitter(journal, repository, RotationVersionStore(journal, repository))
 
     yield (
         vault,

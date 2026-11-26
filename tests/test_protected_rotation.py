@@ -1,3 +1,7 @@
+from vaultrotate.core.rotation_executor import RotationExecutorError
+
+from vaultrotate.storage.rotation_commit import RotationCommitError
+
 import sqlite3
 
 import pytest
@@ -300,7 +304,7 @@ def test_stale_version_blocks_finalization(environment):
 
     modify_ciphertext(environment)
 
-    with pytest.raises(CredentialVersionError):
+    with pytest.raises(RotationCommitError, match="Credential version validation failed"):
 
         environment[9].finalize(task.id)
 
@@ -326,7 +330,7 @@ def test_missing_binding_blocks_finalization(environment):
             (task.id,),
         )
 
-    with pytest.raises(RotationVersionError):
+    with pytest.raises(RotationCommitError, match="Credential version validation failed"):
 
         environment[9].finalize(task.id)
 
@@ -1083,14 +1087,9 @@ def test_executor_locked_vault(environment):
 
     environment[0].lock()
 
-    report = executor.execute(
-        environment[6].id
-    )
+    with pytest.raises(RotationExecutorError, match="Vault must be unlocked"):
+        executor.execute(environment[6].id)
 
-    assert (
-        report.status
-        == ExecutionStatus.SAFETY_STOP
-    )
 
 
 def test_executor_does_not_repeat_completed_rotation(

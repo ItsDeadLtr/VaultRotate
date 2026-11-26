@@ -1,3 +1,10 @@
+from vaultrotate.storage.rotation_lock import ownership_cancellation_callback
+
+from vaultrotate.storage.rotation_lock import (
+    rotation_execution_lock,
+    RotationLockError,
+)
+
 from dataclasses import dataclass
 from enum import Enum
 from threading import Lock
@@ -136,11 +143,17 @@ class BatchRotationEngine:
 
         try:
 
-            return self._run(
-                mode,
-                max_accounts,
-                cancellation_callback,
-            )
+            try:
+                with rotation_execution_lock(self._versions._journal._path, vault=self._versions._journal._vault) as lease:
+                    return self._run(
+                        mode,
+                        max_accounts,
+                        ownership_cancellation_callback(lease, self._versions._journal._path, self._versions._journal._vault, cancellation_callback),
+                        lease,
+                    )
+
+            except RotationLockError as error:
+                raise BatchRotationError(str(error)) from None
 
         finally:
 
@@ -151,6 +164,7 @@ class BatchRotationEngine:
         mode,
         max_accounts,
         cancellation_callback,
+        lease,
     ):
 
         attempted = 0
@@ -235,6 +249,7 @@ class BatchRotationEngine:
                     cancellation_callback=(
                         cancellation_callback
                     ),
+                    _lease=lease,
                 )
 
                 scheduler_reports.append(scheduled)
@@ -267,6 +282,7 @@ class BatchRotationEngine:
                         cancellation_callback=(
                             cancellation_callback
                         ),
+                        _lease=lease,
                     )
 
                     execution_reports.append(

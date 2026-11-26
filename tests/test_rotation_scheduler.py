@@ -1,3 +1,5 @@
+from vaultrotate.core.rotation_scheduler import SchedulerError
+
 import sqlite3
 
 import pytest
@@ -726,10 +728,9 @@ def test_locked_vault_stops_scheduler(environment):
         ),
     )
 
-    report = scheduler.run()
+    with pytest.raises(SchedulerError, match="Vault must be unlocked"):
+        scheduler.run()
 
-    assert report.status == SchedulerStatus.SAFETY_STOP
-    assert report.attempted == 0
 
 
 def test_changed_task_stops_scheduler(environment):

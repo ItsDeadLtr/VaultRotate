@@ -679,14 +679,48 @@ def test_cancelled_after_successful_rotation(
 
 def test_locked_vault_stops_batch(environment):
 
-    add_account(environment, "demo")
+    task = add_account(environment, "demo")
 
-    environment["vault"].lock()
+    attempted = []
 
-    report = make_batch(environment).run()
+    def authenticate(task):
 
-    assert report.status == BatchStatus.SAFETY_STOP
-    assert report.attempted == 0
+        attempted.append(task.id)
+
+        return AdapterResult.authenticated()
+
+    batch = make_batch(
+        environment,
+        authentication=authenticate,
+    )
+
+    vault = environment["vault"]
+
+    vault.lock()
+
+    with pytest.raises(
+        BatchRotationError,
+        match="Vault must be unlocked",
+    ):
+
+        batch.run()
+
+    assert attempted == []
+
+    assert vault.unlock(MASTER)
+
+    assert environment["queue"].get(
+        task.id
+    ).state == RotationState.PENDING
+
+    assert environment["journal"].count() == 0
+
+    assert (
+        environment["store"]
+        .get(task.account_id)
+        .password.get_secret_value()
+        == ORIGINAL
+    )
 
 
 def test_stale_credential_blocks_batch(environment):

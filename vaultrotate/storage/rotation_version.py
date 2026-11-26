@@ -1,3 +1,7 @@
+from vaultrotate.storage.credential_integrity import (
+    require_authenticated_credential,
+)
+
 import hashlib
 import hmac
 import json
@@ -126,6 +130,12 @@ class RotationVersionStore:
                 raise RotationVersionError(
                     "Only pending rotations can be bound."
                 )
+
+            require_authenticated_credential(
+                connection,
+                key,
+                task.account_id,
+            )
 
             existing = self.read_binding(
                 connection,
@@ -292,6 +302,12 @@ class RotationVersionStore:
             raise RotationVersionError(
                 "Version binding identity mismatch."
             )
+
+        require_authenticated_credential(
+            connection,
+            self._journal._require_key(),
+            account_id,
+        )
 
         return require_matching_version(
             connection,

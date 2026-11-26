@@ -1,3 +1,10 @@
+from vaultrotate.storage.rotation_lock import ownership_cancellation_callback
+
+from vaultrotate.storage.rotation_lock import (
+    rotation_execution_lock,
+    RotationLockError,
+)
+
 from dataclasses import dataclass
 from enum import Enum
 from threading import Lock
@@ -114,6 +121,7 @@ class RotationScheduler:
         mode=RotationMode.UNATTENDED,
         max_accounts=100,
         cancellation_callback=None,
+        _lease=None,
     ):
 
         if not isinstance(mode, RotationMode):
@@ -146,11 +154,16 @@ class RotationScheduler:
 
         try:
 
-            return self._run(
-                mode,
-                max_accounts,
-                cancellation_callback,
-            )
+            try:
+                with rotation_execution_lock(self._queue._repository._journal._path, lease=_lease, vault=self._queue._repository._journal._vault) as lease:
+                    return self._run(
+                        mode,
+                        max_accounts,
+                        ownership_cancellation_callback(lease, self._queue._repository._journal._path, self._queue._repository._journal._vault, cancellation_callback),
+                    )
+
+            except RotationLockError as error:
+                raise SchedulerError(str(error)) from None
 
         finally:
 

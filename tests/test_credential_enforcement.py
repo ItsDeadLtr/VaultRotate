@@ -379,10 +379,7 @@ def test_authorized_atomic_rotation_allowed(
 
     lifecycle.confirm_password_verified(task.id)
 
-    committer = PersistentRotationCommitter(
-        journal,
-        repository,
-    )
+    committer = PersistentRotationCommitter(journal, repository, RotationVersionStore(journal, repository))
 
     result = committer.finalize(task.id)
 
@@ -418,10 +415,7 @@ def test_completed_rotation_allows_update(
     lifecycle.confirm_website_changed(task.id)
     lifecycle.confirm_password_verified(task.id)
 
-    committer = PersistentRotationCommitter(
-        journal,
-        repository,
-    )
+    committer = PersistentRotationCommitter(journal, repository, RotationVersionStore(journal, repository))
 
     committer.finalize(task.id)
 
