@@ -1,3 +1,4 @@
+from vaultrotate.ui.export_controller import ExportController
 from vaultrotate.ui.backup_controller import BackupController
 import sys
 
@@ -41,6 +42,7 @@ def main():
 
     window.session_controller = controller
     window.backup_controller = BackupController(window, vault)
+    window.export_controller = ExportController(window, vault)
 
     app.setQuitOnLastWindowClosed(True)
 
