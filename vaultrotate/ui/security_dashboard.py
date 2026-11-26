@@ -1,3 +1,4 @@
+from vaultrotate.security.remediation import recommend_action
 from vaultrotate.ui.network_consent import confirm_breach_scan
 from PySide6.QtWidgets import QCheckBox, QMessageBox
 from PySide6.QtWidgets import QProgressBar
@@ -165,7 +166,7 @@ class SecurityDashboard(QWidget):
         findings.addWidget(self.filter)
         layout.addLayout(findings)
 
-        self.table = QTableWidget(0, 6)
+        self.table = QTableWidget(0, 7)
 
         self.table.setHorizontalHeaderLabels([
             "Account",
@@ -173,6 +174,7 @@ class SecurityDashboard(QWidget):
             "Strength",
             "Reused",
             "Breach Status",
+            "Risk",
             "Action",
         ])
 
@@ -438,9 +440,7 @@ class SecurityDashboard(QWidget):
 
         accounts.sort(
             key=lambda account: (
-                not account.compromised,
-                not account.reused,
-                not account.weak,
+                -recommend_action(account).risk_score,
                 account.name.casefold(),
             )
         )
@@ -466,13 +466,16 @@ class SecurityDashboard(QWidget):
             else:
                 action = "Review"
 
+            recommendation = recommend_action(account)
+
             values = (
                 account.name,
                 account.username,
                 strength,
                 "Yes" if account.reused else "No",
                 breach,
-                action,
+                f"{recommendation.risk_score}/100 - {recommendation.risk_level.value}",
+                recommendation.action.value,
             )
 
             for column, value in enumerate(values):
