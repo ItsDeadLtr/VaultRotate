@@ -1,3 +1,5 @@
+from vaultrotate.ui.network_consent import confirm_breach_scan
+from PySide6.QtWidgets import QCheckBox, QMessageBox
 from PySide6.QtWidgets import QProgressBar
 
 from vaultrotate.ui.scan_worker import ScanWorker
@@ -62,6 +64,10 @@ class SecurityDashboard(QWidget):
         toolbar.addStretch()
 
         layout.addLayout(toolbar)
+
+        self.online_scan = QCheckBox("Include online breach detection (HIBP)")
+        self.online_scan.setChecked(False)
+        layout.addWidget(self.online_scan)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
@@ -194,8 +200,8 @@ class SecurityDashboard(QWidget):
         layout.addWidget(self.status)
 
         privacy = QLabel(
-            "Local analysis only. Online breach scanning "
-            "will be enabled in a future update."
+            "Strength and reuse analysis are local. "
+            "Optional breach scanning uses HIBP hash-prefix queries."
         )
         privacy.setWordWrap(True)
         privacy.setStyleSheet("color: #8b949e;")
@@ -208,7 +214,13 @@ class SecurityDashboard(QWidget):
         if self.vault is None or not self.vault.is_unlocked:
             return
 
+        include_breach = self.online_scan.isChecked()
         self.clear()
+        self.online_scan.setChecked(include_breach)
+        if include_breach and not confirm_breach_scan(self):
+            return
+        if self.vault is None or not self.vault.is_unlocked:
+            return
 
         credentials = []
 
@@ -253,7 +265,7 @@ class SecurityDashboard(QWidget):
 
         self.worker = ScanWorker(
             credentials,
-            include_breach=False,
+            include_breach=include_breach,
             parent=self,
         )
 
@@ -308,7 +320,7 @@ class SecurityDashboard(QWidget):
             "total": report.total_accounts,
             "weak": report.weak_accounts,
             "reused": report.reused_accounts,
-            "compromised": "—",
+            "compromised": report.compromised_accounts if report.breach_checked else "—",
             "rotation": report.rotation_required,
             "unchecked": report.breach_unknown,
         }
@@ -474,6 +486,7 @@ class SecurityDashboard(QWidget):
                 self.table.setItem(row, column, item)
 
     def clear(self):
+        self.online_scan.setChecked(False)
         self.accept_scan_results = False
 
         if self.worker is not None:
