@@ -1,3 +1,5 @@
+from pathlib import Path
+from PySide6.QtGui import QIcon
 from vaultrotate.ui.export_controller import ExportController
 from vaultrotate.ui.backup_controller import BackupController
 import sys
@@ -12,6 +14,7 @@ from vaultrotate.storage.vault import Vault
 
 def main():
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "vaultrotate" / "assets" / "vaultrotate.png")))
 
     app.setApplicationName("VaultRotate")
     app.setApplicationDisplayName(
