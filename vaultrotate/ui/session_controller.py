@@ -55,6 +55,7 @@ class SessionController(QObject):
         self.locking = True
 
         self.monitor.stop()
+        self.window.action_required_page.clear()
         self.vault.lock()
         for dialog in self.window.findChildren(QDialog):
             if dialog.isVisible():
@@ -70,6 +71,7 @@ class SessionController(QObject):
 
         if result == QDialog.DialogCode.Accepted:
             self.window.accounts_page.reload()
+            self.window.load_action_required(self.vault)
             self.window.show()
             self.monitor.start()
             self.locking = False
@@ -78,6 +80,7 @@ class SessionController(QObject):
             self.app.quit()
 
     def shutdown(self):
+        self.window.action_required_page.clear()
         self.window.security_dashboard.shutdown_scan()
         self.window.security_dashboard.clear()
         self.monitor.stop()

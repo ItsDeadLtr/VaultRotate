@@ -1,3 +1,6 @@
+from vaultrotate.ui.action_required_page import ActionRequiredPage
+from vaultrotate.core.action_required_factory import create_action_required_service
+
 from vaultrotate.ui.security_dashboard import SecurityDashboard
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QFrame, QLabel, QPushButton,
@@ -28,8 +31,22 @@ class MainWindow(QMainWindow):
         self.accounts_page = AccountsPage()
         self.pages.addWidget(self.accounts_page)
 
-        for name in ['Security', 'Rotation', 'Activity', 'Settings']:
-            self.pages.addWidget(self.create_placeholder(name))
+        for name in ['Security', 'Rotation']:
+            self.pages.addWidget(
+                self.create_placeholder(name)
+            )
+
+        self.action_required_page = ActionRequiredPage()
+        self.pages.addWidget(self.action_required_page)
+
+        for name in ['Activity', 'Settings']:
+            self.pages.addWidget(
+                self.create_placeholder(name)
+            )
+
+        self.pages.currentChanged.connect(
+            self.refresh_current_page
+        )
 
     def create_sidebar(self):
         sidebar = QFrame()
@@ -43,7 +60,7 @@ class MainWindow(QMainWindow):
         layout.addSpacing(25)
         self.navigation = QButtonGroup(self)
         self.navigation.setExclusive(True)
-        for index, name in enumerate(['Dashboard', 'Accounts', 'Security', 'Rotation', 'Activity', 'Settings']):
+        for index, name in enumerate(['Dashboard', 'Accounts', 'Security', 'Rotation', 'Action Required', 'Activity', 'Settings']):
             button = QPushButton(name)
             button.setCheckable(True)
             self.navigation.addButton(button, index)
@@ -126,3 +143,22 @@ class MainWindow(QMainWindow):
         layout.addWidget(description)
         layout.addStretch()
         return page
+
+    def load_action_required(self, vault):
+        self.action_required_page.clear()
+
+        try:
+            service = create_action_required_service(vault)
+            self.action_required_page.set_service(service)
+
+        except Exception:
+            self.action_required_page.clear()
+            self.action_required_page.status_label.setText(
+                "Unable to initialize authentication actions. "
+                "Vault data requires review."
+            )
+
+    def refresh_current_page(self, index):
+        if self.pages.widget(index) is self.action_required_page:
+            if self.action_required_page._service is not None:
+                self.action_required_page.refresh()
