@@ -1,4 +1,5 @@
 import hmac
+from vaultrotate.storage.intervention_integrity import inspect_intervention_integrity
 
 from dataclasses import dataclass
 
@@ -248,6 +249,10 @@ def verify_rotation_integrity(connection, key):
                 ):
                     review.add(task.id)
 
+    intervention_report = inspect_intervention_integrity(connection, key, tasks)
+    if not intervention_report.valid:
+        raise BackupRotationIntegrityError(intervention_report.issues[0].message)
+
     required_recovery_states = {
         RotationState.GENERATED,
         RotationState.CHANGED,
@@ -273,6 +278,12 @@ def verify_rotation_integrity(connection, key):
             raise BackupRotationIntegrityError(
                 "Rotation credential is missing."
             )
+
+        if task.state == RotationState.DEFERRED:
+            if has_recovery:
+                raise BackupRotationIntegrityError("Deferred rotation retains recovery data.")
+            review.add(task.id)
+            continue
 
         if task.state == RotationState.PENDING:
 

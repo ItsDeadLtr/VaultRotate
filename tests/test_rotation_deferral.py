@@ -463,3 +463,354 @@ def test_deferral_survives_restart(environment):
 
     finally:
         reopened.lock()
+# Deferred-state compatibility tests
+
+from vaultrotate.core.rotation_queue import (
+    RotationQueue,
+    RotationQueueError,
+)
+
+from vaultrotate.storage.recovery_reconciliation import (
+    RecoveryReconciler,
+    RecoveryIssueType,
+)
+
+from vaultrotate.storage.backup import backup_vault
+from vaultrotate.storage.backup_verifier import verify_backup
+
+
+def inspect_recovery(environment):
+
+    reconciler = RecoveryReconciler(
+        environment[4],
+        environment[5],
+    )
+
+    return reconciler.inspect()
+
+
+def verify_deferral_backup(environment):
+
+    destination = (
+        environment[1].parent
+        / "deferral-backup.db"
+    )
+
+    backup_vault(
+        environment[0],
+        destination,
+    )
+
+    return verify_backup(
+        destination,
+        MASTER,
+    )
+
+
+def test_persistent_deferred_statistics(environment):
+
+    defer(environment)
+
+    statistics = environment[6].statistics()
+
+    assert statistics.total == 1
+    assert statistics.deferred == 1
+    assert statistics.pending == 0
+    assert statistics.in_progress == 0
+    assert statistics.failed == 0
+    assert statistics.recovery_required == 0
+
+
+def test_in_memory_deferred_statistics():
+
+    queue = RotationQueue()
+
+    task = queue.add(
+        "dummy-account",
+        100,
+    )
+
+    queue.advance(
+        task.id,
+        RotationState.DEFERRED,
+    )
+
+    statistics = queue.statistics()
+
+    assert statistics.total == 1
+    assert statistics.deferred == 1
+    assert statistics.pending == 0
+    assert statistics.in_progress == 0
+
+
+def test_valid_deferral_reconciliation(environment):
+
+    defer(environment)
+
+    report = inspect_recovery(environment)
+
+    assert not report.requires_attention
+    assert report.issue_count == 0
+
+
+def test_valid_deferral_backup(environment):
+
+    defer(environment)
+
+    report = verify_deferral_backup(
+        environment
+    )
+
+    assert report.valid
+    assert report.requires_attention
+    assert report.review_required == 1
+    assert report.recovery_records == 0
+
+
+def test_missing_intervention_reconciliation(
+    environment,
+):
+
+    defer(environment)
+
+    with sqlite3.connect(
+        environment[1]
+    ) as connection:
+
+        connection.execute(
+            "DELETE FROM authentication_interventions"
+        )
+
+    report = inspect_recovery(environment)
+
+    assert report.requires_attention
+
+    assert any(
+        issue.issue_type
+        == RecoveryIssueType.INTERVENTION_INCONSISTENCY
+        for issue in report.issues
+    )
+
+
+def test_missing_intervention_backup(environment):
+
+    defer(environment)
+
+    with sqlite3.connect(
+        environment[1]
+    ) as connection:
+
+        connection.execute(
+            "DELETE FROM authentication_interventions"
+        )
+
+    report = verify_deferral_backup(
+        environment
+    )
+
+    assert not report.valid
+
+
+def test_corrupted_intervention_reconciliation(
+    environment,
+):
+
+    defer(environment)
+
+    with sqlite3.connect(
+        environment[1]
+    ) as connection:
+
+        connection.execute(
+            """
+            UPDATE authentication_interventions
+            SET encrypted_data = ?
+            """,
+            (b"invalid",),
+        )
+
+    report = inspect_recovery(environment)
+
+    assert report.requires_attention
+
+    assert any(
+        issue.issue_type
+        == RecoveryIssueType.INTERVENTION_INCONSISTENCY
+        for issue in report.issues
+    )
+
+
+def test_corrupted_intervention_backup(environment):
+
+    defer(environment)
+
+    with sqlite3.connect(
+        environment[1]
+    ) as connection:
+
+        connection.execute(
+            """
+            UPDATE authentication_interventions
+            SET encrypted_data = ?
+            """,
+            (b"invalid",),
+        )
+
+    assert not verify_deferral_backup(
+        environment
+    ).valid
+
+
+def test_deferred_recovery_conflict(environment):
+
+    defer(environment)
+
+    task = environment[7]
+
+    environment[4].stage(
+        task.id,
+        task.account_id,
+        "Dummy-Replacement-Password!2026",
+    )
+
+    report = inspect_recovery(environment)
+
+    assert report.requires_attention
+
+    assert any(
+        issue.issue_type
+        == RecoveryIssueType.INCONSISTENT_STATE
+        for issue in report.issues
+    )
+
+    assert environment[4].count() == 1
+
+
+def test_deferred_recovery_backup_rejected(
+    environment,
+):
+
+    defer(environment)
+
+    task = environment[7]
+
+    environment[4].stage(
+        task.id,
+        task.account_id,
+        "Dummy-Replacement-Password!2026",
+    )
+
+    assert not verify_deferral_backup(
+        environment
+    ).valid
+
+
+def test_generic_deferral_blocked(environment):
+
+    task = environment[7]
+
+    with pytest.raises(RotationQueueError):
+
+        environment[6].advance(
+            task.id,
+            RotationState.DEFERRED,
+        )
+
+    assert (
+        environment[6].get(task.id).state
+        == RotationState.PENDING
+    )
+
+
+def test_generic_resumption_blocked(environment):
+
+    defer(environment)
+
+    task = environment[7]
+
+    with pytest.raises(RotationQueueError):
+
+        environment[6].advance(
+            task.id,
+            RotationState.PENDING,
+        )
+
+    assert (
+        environment[6].get(task.id).state
+        == RotationState.DEFERRED
+    )
+
+    assert environment[8].pending_count() == 1
+
+
+def test_generic_deferred_cancellation_blocked(
+    environment,
+):
+
+    defer(environment)
+
+    task = environment[7]
+
+    with pytest.raises(RotationQueueError):
+
+        environment[6].cancel(task.id)
+
+    assert (
+        environment[6].get(task.id).state
+        == RotationState.DEFERRED
+    )
+
+    assert environment[8].pending_count() == 1
+
+
+def test_orphaned_intervention_backup(environment):
+
+    defer(environment)
+
+    task = environment[7]
+
+    with sqlite3.connect(
+        environment[1]
+    ) as connection:
+
+        connection.execute(
+            "DELETE FROM rotation_tasks WHERE id = ?",
+            (task.id,),
+        )
+
+    assert not verify_deferral_backup(
+        environment
+    ).valid
+
+
+def test_pending_intervention_state_mismatch(
+    environment,
+):
+
+    defer(environment)
+
+    task = environment[7]
+
+    with sqlite3.connect(
+        environment[1]
+    ) as connection:
+
+        connection.execute(
+            """
+            UPDATE rotation_tasks
+            SET state = ?
+            WHERE id = ?
+            """,
+            (
+                RotationState.PENDING.value,
+                task.id,
+            ),
+        )
+
+    report = inspect_recovery(environment)
+
+    assert report.requires_attention
+
+    assert not verify_deferral_backup(
+        environment
+    ).valid

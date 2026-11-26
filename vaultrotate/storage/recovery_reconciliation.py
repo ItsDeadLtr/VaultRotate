@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from vaultrotate.storage.intervention_integrity import inspect_intervention_integrity
 from enum import Enum
 
 from vaultrotate.core.rotation import (
@@ -24,6 +25,7 @@ class RecoveryIssueType(str, Enum):
     CORRUPTED_RECOVERY = "Corrupted recovery record"
     IDENTITY_MISMATCH = "Recovery identity mismatch"
     INCONSISTENT_STATE = "Inconsistent rotation state"
+    INTERVENTION_INCONSISTENCY = "Authentication intervention inconsistency"
 
 
 @dataclass(frozen=True)
@@ -137,6 +139,10 @@ class RecoveryReconciler:
                 ).fetchall()
             }
 
+            intervention_report = inspect_intervention_integrity(connection, key, tasks)
+            for issue in intervention_report.issues:
+                add_issue(issue.task_id, issue.account_id, RecoveryIssueType.INTERVENTION_INCONSISTENCY, issue.message)
+
             for task_id, row in recovery.items():
 
                 account_id = row[1]
@@ -214,14 +220,14 @@ class RecoveryReconciler:
                         "Original credential is missing.",
                     )
 
-                if task.state == RotationState.PENDING:
+                if task.state in {RotationState.PENDING, RotationState.DEFERRED}:
 
                     if has_recovery:
                         add_issue(
                             task.id,
                             task.account_id,
                             RecoveryIssueType.INCONSISTENT_STATE,
-                            "Pending task already has a replacement.",
+                            "Pending or deferred task already has a replacement.",
                         )
 
                     continue

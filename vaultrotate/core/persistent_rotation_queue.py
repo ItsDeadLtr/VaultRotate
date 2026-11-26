@@ -98,6 +98,8 @@ class PersistentRotationQueue:
 
     def advance(self, task_id, target):
         previous = self._require_task(task_id)
+        if previous.state == RotationState.DEFERRED or target == RotationState.DEFERRED:
+            raise RotationQueueError("Use the authentication intervention controller for deferred rotations.")
 
         updated = transition(
             previous,
@@ -111,6 +113,8 @@ class PersistentRotationQueue:
 
     def cancel(self, task_id):
         previous = self._require_task(task_id)
+        if previous.state == RotationState.DEFERRED:
+            raise RotationQueueError("Deferred rotation requires intervention resolution.")
 
         updated = cancel_rotation(previous)
 
@@ -154,6 +158,7 @@ class PersistentRotationQueue:
 
         return QueueStatistics(
             total=len(states),
+            deferred=states.count(RotationState.DEFERRED),
             pending=states.count(
                 RotationState.PENDING
             ),

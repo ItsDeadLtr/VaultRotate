@@ -27,6 +27,7 @@ class QueueStatistics:
     cancelled: int
     failed: int
     recovery_required: int
+    deferred: int = 0
 
 
 class RotationQueue:
@@ -202,6 +203,7 @@ class RotationQueue:
 
         return QueueStatistics(
             total=len(states),
+            deferred=states.count(RotationState.DEFERRED),
             pending=states.count(
                 RotationState.PENDING
             ),
