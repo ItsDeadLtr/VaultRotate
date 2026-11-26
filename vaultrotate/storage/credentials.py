@@ -5,9 +5,15 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 from vaultrotate.core.models import Credential
+
 from vaultrotate.security.encryption import (
     encrypt,
     decrypt,
+)
+
+from vaultrotate.storage.credential_guard import (
+    inspect_protection,
+    require_mutation_allowed,
 )
 
 
@@ -54,7 +60,16 @@ class CredentialStore:
         with closing(
             sqlite3.connect(self.vault.path)
         ) as connection:
+
             with connection:
+
+                connection.execute("BEGIN IMMEDIATE")
+
+                require_mutation_allowed(
+                    connection,
+                    credential.id,
+                )
+
                 connection.execute(
                     """
                     INSERT INTO credentials
@@ -75,6 +90,7 @@ class CredentialStore:
         with closing(
             sqlite3.connect(self.vault.path)
         ) as connection:
+
             row = connection.execute(
                 """
                 SELECT encrypted_data
@@ -104,27 +120,52 @@ class CredentialStore:
 
         return credential
 
-    def update(self, credential):
-        key = self._require_key()
-
-        credential = credential.model_copy(
-            update={
-                "updated_at": datetime.now(
-                    timezone.utc
-                )
-            }
-        )
-
-        encrypted_data = encrypt(
-            self._serialize(credential),
-            key,
-            self._aad(credential.id),
-        )
+    def get_protection(self, credential_id):
+        self._require_key()
 
         with closing(
             sqlite3.connect(self.vault.path)
         ) as connection:
+
             with connection:
+
+                connection.execute("BEGIN")
+
+                return inspect_protection(
+                    connection,
+                    credential_id,
+                )
+
+    def update(self, credential):
+        key = self._require_key()
+
+        with closing(
+            sqlite3.connect(self.vault.path)
+        ) as connection:
+
+            with connection:
+
+                connection.execute("BEGIN IMMEDIATE")
+
+                require_mutation_allowed(
+                    connection,
+                    credential.id,
+                )
+
+                credential = credential.model_copy(
+                    update={
+                        "updated_at": datetime.now(
+                            timezone.utc
+                        )
+                    }
+                )
+
+                encrypted_data = encrypt(
+                    self._serialize(credential),
+                    key,
+                    self._aad(credential.id),
+                )
+
                 cursor = connection.execute(
                     """
                     UPDATE credentials
@@ -148,7 +189,16 @@ class CredentialStore:
         with closing(
             sqlite3.connect(self.vault.path)
         ) as connection:
+
             with connection:
+
+                connection.execute("BEGIN IMMEDIATE")
+
+                require_mutation_allowed(
+                    connection,
+                    credential_id,
+                )
+
                 cursor = connection.execute(
                     """
                     DELETE FROM credentials
@@ -165,6 +215,7 @@ class CredentialStore:
         with closing(
             sqlite3.connect(self.vault.path)
         ) as connection:
+
             return connection.execute(
                 "SELECT COUNT(*) FROM credentials"
             ).fetchone()[0]
