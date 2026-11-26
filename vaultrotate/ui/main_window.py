@@ -1,3 +1,4 @@
+from vaultrotate.ui.security_dashboard import SecurityDashboard
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QHBoxLayout, QVBoxLayout, QGridLayout, QStackedWidget,
@@ -22,7 +23,8 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         root.addWidget(self.create_sidebar())
         root.addWidget(self.pages, 1)
-        self.pages.addWidget(self.create_dashboard())
+        self.security_dashboard = SecurityDashboard()
+        self.pages.addWidget(self.security_dashboard)
         self.accounts_page = AccountsPage()
         self.pages.addWidget(self.accounts_page)
 

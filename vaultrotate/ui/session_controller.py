@@ -61,6 +61,7 @@ class SessionController(QObject):
                 dialog.reject()
 
         self.window.accounts_page.clear()
+        self.window.security_dashboard.clear()
         self.window.hide()
 
         dialog = VaultDialog(self.vault)
@@ -77,5 +78,6 @@ class SessionController(QObject):
             self.app.quit()
 
     def shutdown(self):
+        self.window.security_dashboard.clear()
         self.monitor.stop()
         self.vault.lock()

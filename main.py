@@ -33,6 +33,7 @@ def main():
     window = MainWindow()
     window.vault = vault
     window.accounts_page.set_vault(vault)
+    window.security_dashboard.set_vault(vault)
 
     controller = SessionController(
         app,

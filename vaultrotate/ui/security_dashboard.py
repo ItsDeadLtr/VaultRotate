@@ -19,7 +19,7 @@ from vaultrotate.security.security_analysis import analyze_vault
 
 class SecurityDashboard(QWidget):
 
-    def __init__(self, vault, parent=None):
+    def __init__(self, vault=None, parent=None):
         super().__init__(parent)
 
         self.vault = vault
@@ -174,7 +174,7 @@ class SecurityDashboard(QWidget):
     def scan(self):
         self.clear()
 
-        if not self.vault.is_unlocked:
+        if self.vault is None or not self.vault.is_unlocked:
             return
 
         try:
@@ -189,7 +189,7 @@ class SecurityDashboard(QWidget):
             )
             return
 
-        if not self.vault.is_unlocked:
+        if self.vault is None or not self.vault.is_unlocked:
             return
 
         self.report = report
@@ -219,7 +219,7 @@ class SecurityDashboard(QWidget):
         self.table.clearContents()
         self.table.setRowCount(0)
 
-        if not self.vault.is_unlocked:
+        if self.vault is None or not self.vault.is_unlocked:
             return
 
         if self.report is None:
@@ -323,3 +323,7 @@ class SecurityDashboard(QWidget):
         self.status.setText(
             "Run a local security scan to begin."
         )
+
+    def set_vault(self, vault):
+        self.clear()
+        self.vault = vault
