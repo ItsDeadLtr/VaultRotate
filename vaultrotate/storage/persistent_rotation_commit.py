@@ -21,7 +21,7 @@ from vaultrotate.storage.rotation_commit import (
 
 class PersistentRotationCommitter:
 
-    def __init__(self, journal, repository):
+    def __init__(self, journal, repository, versions=None):
         if repository._journal is not journal:
             raise RotationCommitError(
                 "Repository and journal must share "
@@ -30,6 +30,9 @@ class PersistentRotationCommitter:
 
         self._journal = journal
         self._repository = repository
+        if versions is not None and (versions._journal is not journal or versions._repository is not repository):
+            raise RotationCommitError("Version store session mismatch.")
+        self._versions = versions
 
     def finalize(self, task_id):
         key = self._journal._require_key()
@@ -101,6 +104,9 @@ class PersistentRotationCommitter:
                 raise RotationCommitError(
                     "Recovery account identity mismatch."
                 )
+
+            if self._versions is not None:
+                self._versions.require_current(connection, task.id, task.account_id)
 
             record = decrypt_recovery(
                 key,
