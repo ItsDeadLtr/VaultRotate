@@ -1,3 +1,7 @@
+from vaultrotate.storage.manual_recovery_history_integrity import (
+    inspect_manual_history_integrity,
+)
+
 import hmac
 from vaultrotate.storage.intervention_integrity import inspect_intervention_integrity
 
@@ -252,6 +256,18 @@ def verify_rotation_integrity(connection, key):
     intervention_report = inspect_intervention_integrity(connection, key, tasks)
     if not intervention_report.valid:
         raise BackupRotationIntegrityError(intervention_report.issues[0].message)
+
+    manual_history = inspect_manual_history_integrity(
+        connection,
+        key,
+        tasks,
+    )
+
+    if not manual_history.valid:
+
+        raise BackupRotationIntegrityError(
+            manual_history.issues[0].message
+        )
 
     required_recovery_states = {
         RotationState.GENERATED,

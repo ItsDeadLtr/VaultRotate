@@ -1,3 +1,7 @@
+from vaultrotate.storage.manual_recovery_history import (
+    initialize_history,
+)
+
 from vaultrotate.storage.account_policy_guard import (
     require_stored_account_allowed,
     AccountPolicyGuardError,
@@ -80,6 +84,8 @@ class RotationRepository:
                 "DROP INDEX IF EXISTS "
                 "unique_active_rotation_account"
             )
+
+            initialize_history(connection)
 
     @staticmethod
     def _deserialize(row):

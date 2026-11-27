@@ -1,3 +1,7 @@
+from vaultrotate.storage.manual_recovery_history_integrity import (
+    inspect_manual_history_integrity,
+)
+
 from dataclasses import dataclass
 from vaultrotate.storage.intervention_integrity import inspect_intervention_integrity
 from enum import Enum
@@ -26,6 +30,8 @@ class RecoveryIssueType(str, Enum):
     IDENTITY_MISMATCH = "Recovery identity mismatch"
     INCONSISTENT_STATE = "Inconsistent rotation state"
     INTERVENTION_INCONSISTENCY = "Authentication intervention inconsistency"
+
+    MANUAL_HISTORY_INCONSISTENCY = "Manual reconciliation history inconsistency"
 
 
 @dataclass(frozen=True)
@@ -117,6 +123,21 @@ class RecoveryReconciler:
                 row[0]: self._repository._deserialize(row)
                 for row in task_rows
             }
+
+            history_report = inspect_manual_history_integrity(
+                connection,
+                key,
+                tasks,
+            )
+
+            for issue in history_report.issues:
+
+                add_issue(
+                    issue.task_id,
+                    issue.account_id,
+                    RecoveryIssueType.MANUAL_HISTORY_INCONSISTENCY,
+                    issue.message,
+                )
 
             recovery_rows = connection.execute(
                 """
