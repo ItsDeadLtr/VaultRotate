@@ -1,3 +1,11 @@
+from vaultrotate.storage.execution_account_guard import (
+    require_execution_account_allowed,
+)
+
+from vaultrotate.security.account_access_policy import (
+    AccountOperation,
+)
+
 from vaultrotate.storage.rotation_lock import ownership_cancellation_callback
 
 from vaultrotate.storage.rotation_lock import (
@@ -233,6 +241,13 @@ class BatchRotationEngine:
 
                 # Capture or validate the expected
                 # credential before authentication.
+                require_execution_account_allowed(
+                    self._versions._journal,
+                    lease,
+                    task.id,
+                    AccountOperation.AUTHENTICATE,
+                )
+
                 self._versions.bind(task.id)
 
                 if cancelled():

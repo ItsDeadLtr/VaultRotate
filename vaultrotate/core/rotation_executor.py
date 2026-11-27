@@ -1,3 +1,11 @@
+from vaultrotate.storage.execution_account_guard import (
+    require_execution_account_allowed,
+)
+
+from vaultrotate.security.account_access_policy import (
+    AccountOperation,
+)
+
 from vaultrotate.storage.rotation_lock import ownership_cancellation_callback
 
 from vaultrotate.storage.rotation_lock import (
@@ -177,6 +185,7 @@ class ProtectedRotationExecutor:
                     return self._execute(
                         task_id,
                         ownership_cancellation_callback(lease, self._versions._journal._path, self._versions._journal._vault, cancellation_callback),
+                        lease,
                     )
 
             except RotationLockError as error:
@@ -190,6 +199,7 @@ class ProtectedRotationExecutor:
         self,
         task_id,
         cancellation_callback,
+        lease,
     ):
 
         stage = ExecutionStage.PREFLIGHT
@@ -271,6 +281,13 @@ class ProtectedRotationExecutor:
 
             stage = ExecutionStage.GENERATION
 
+            require_execution_account_allowed(
+                self._versions._journal,
+                lease,
+                task_id,
+                AccountOperation.CHANGE_PASSWORD,
+            )
+
             replacement = self._password_factory()
 
             if (
@@ -292,6 +309,13 @@ class ProtectedRotationExecutor:
 
             recovery_possible = True
 
+            require_execution_account_allowed(
+                self._versions._journal,
+                lease,
+                task_id,
+                AccountOperation.CHANGE_PASSWORD,
+            )
+
             self._protected.stage_replacement(
                 task_id,
                 replacement,
@@ -307,6 +331,13 @@ class ProtectedRotationExecutor:
 
             stage = ExecutionStage.PREPARATION
 
+            require_execution_account_allowed(
+                self._versions._journal,
+                lease,
+                task_id,
+                AccountOperation.CHANGE_PASSWORD,
+            )
+
             replacement = (
                 self._protected.prepare_website_change(
                     task_id
@@ -320,6 +351,13 @@ class ProtectedRotationExecutor:
                 )
 
             stage = ExecutionStage.CHANGE
+
+            require_execution_account_allowed(
+                self._versions._journal,
+                lease,
+                task_id,
+                AccountOperation.CHANGE_PASSWORD,
+            )
 
             result = self._change_adapter(
                 task,
@@ -343,6 +381,13 @@ class ProtectedRotationExecutor:
                     ExecutionStatus.RECOVERY_REQUIRED
                 )
 
+            require_execution_account_allowed(
+                self._versions._journal,
+                lease,
+                task_id,
+                AccountOperation.CHANGE_PASSWORD,
+            )
+
             self._protected.confirm_website_changed(
                 task_id
             )
@@ -355,6 +400,13 @@ class ProtectedRotationExecutor:
 
             stage = ExecutionStage.VERIFICATION
 
+            require_execution_account_allowed(
+                self._versions._journal,
+                lease,
+                task_id,
+                AccountOperation.VERIFY_PASSWORD,
+            )
+
             verified = self._verification_adapter(
                 task,
                 replacement,
@@ -365,6 +417,13 @@ class ProtectedRotationExecutor:
                 return report(
                     ExecutionStatus.RECOVERY_REQUIRED
                 )
+
+            require_execution_account_allowed(
+                self._versions._journal,
+                lease,
+                task_id,
+                AccountOperation.VERIFY_PASSWORD,
+            )
 
             self._protected.confirm_password_verified(
                 task_id
@@ -377,6 +436,13 @@ class ProtectedRotationExecutor:
                 )
 
             stage = ExecutionStage.FINALIZATION
+
+            require_execution_account_allowed(
+                self._versions._journal,
+                lease,
+                task_id,
+                AccountOperation.CHANGE_PASSWORD,
+            )
 
             completed = self._committer.finalize(
                 task_id

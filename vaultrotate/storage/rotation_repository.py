@@ -1,3 +1,13 @@
+from vaultrotate.storage.account_policy_guard import (
+    require_stored_account_allowed,
+    AccountPolicyGuardError,
+    AccountAutomationDeniedError,
+)
+
+from vaultrotate.security.account_access_policy import (
+    AccountOperation,
+)
+
 from vaultrotate.storage.rotation_state_guard import (
     require_generic_transition_allowed,
     RotationStateGuardError,
@@ -21,6 +31,10 @@ from vaultrotate.core.rotation import (
 
 
 class RotationRepositoryError(RuntimeError):
+    pass
+
+
+class RotationAdmissionError(RotationRepositoryError):
     pass
 
 
@@ -91,6 +105,28 @@ class RotationRepository:
             with self._journal._connection() as connection:
 
                 connection.execute("BEGIN IMMEDIATE")
+
+                try:
+
+                    require_stored_account_allowed(
+                        connection,
+                        self._journal._require_key(),
+                        task.account_id,
+                        AccountOperation.CHANGE_PASSWORD,
+                    )
+
+                except AccountAutomationDeniedError as error:
+
+                    raise RotationAdmissionError(
+                        str(error)
+                    ) from None
+
+                except AccountPolicyGuardError:
+
+                    raise RotationRepositoryError(
+                        "Account policy validation failed."
+                    ) from None
+
 
                 recovery = connection.execute(
                     """
@@ -168,12 +204,75 @@ class RotationRepository:
             for row in rows
         )
 
+    def _partition_pending_tasks(self):
+
+        eligible = []
+        blocked = []
+
+        with self._journal._vault._session_lock:
+
+            with self._journal._connection() as connection:
+
+                connection.execute("BEGIN")
+
+                rows = connection.execute(
+                    '''
+                    SELECT id, account_id, risk_score,
+                           state, created_at, updated_at
+                    FROM rotation_tasks
+                    WHERE state = ?
+                    ORDER BY risk_score DESC,
+                             created_at ASC,
+                             id ASC
+                    ''',
+                    (RotationState.PENDING.value,),
+                ).fetchall()
+
+                key = self._journal._require_key()
+
+                for row in rows:
+
+                    task = self._deserialize(row)
+
+                    try:
+
+                        require_stored_account_allowed(
+                            connection,
+                            key,
+                            task.account_id,
+                            AccountOperation.CHANGE_PASSWORD,
+                        )
+
+                    except AccountAutomationDeniedError as error:
+
+                        blocked.append(
+                            (task, str(error))
+                        )
+
+                        continue
+
+                    except AccountPolicyGuardError:
+
+                        raise RotationRepositoryError(
+                            "Pending account policy "
+                            "validation failed."
+                        ) from None
+
+                    eligible.append(task)
+
+        return tuple(eligible), tuple(blocked)
+
     def pending_tasks(self):
-        return tuple(
-            task
-            for task in self.list_tasks()
-            if task.state == RotationState.PENDING
-        )
+
+        eligible, _ = self._partition_pending_tasks()
+
+        return eligible
+
+    def blocked_pending_tasks(self):
+
+        _, blocked = self._partition_pending_tasks()
+
+        return blocked
 
     def count(self):
         with self._journal._connection() as connection:

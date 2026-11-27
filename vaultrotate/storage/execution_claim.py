@@ -1,3 +1,12 @@
+from vaultrotate.storage.account_policy_guard import (
+    require_stored_account_allowed,
+    AccountPolicyGuardError,
+)
+
+from vaultrotate.security.account_access_policy import (
+    AccountOperation,
+)
+
 from vaultrotate.storage.execution_transaction import (
     execution_transaction,
     ExecutionTransactionError,
@@ -387,6 +396,20 @@ class ExecutionClaimStore:
                 task.id,
                 task.account_id,
             )
+
+            try:
+                require_stored_account_allowed(
+                    connection,
+                    self._journal._require_key(),
+                    task.account_id,
+                    AccountOperation.CHANGE_PASSWORD,
+                )
+
+            except AccountPolicyGuardError:
+                raise ExecutionClaimError(
+                    "Account automation is not authorized. "
+                    "Existing recovery information is preserved."
+                ) from None
 
             claim = ExecutionClaim(
                 execution_id=lease.execution_id,

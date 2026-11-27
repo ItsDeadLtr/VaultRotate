@@ -1,3 +1,12 @@
+from vaultrotate.storage.account_policy_guard import (
+    require_stored_account_allowed,
+    AccountPolicyGuardError,
+)
+
+from vaultrotate.security.account_access_policy import (
+    AccountOperation,
+)
+
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -225,6 +234,20 @@ class RotationResumptionController:
                 task.id,
                 task.account_id,
             )
+
+            try:
+                require_stored_account_allowed(
+                    connection,
+                    self._journal._require_key(),
+                    task.account_id,
+                    AccountOperation.RESUME_ROTATION,
+                )
+
+            except AccountPolicyGuardError:
+                raise RotationResumptionError(
+                    "Account automation is not authorized. "
+                    "Existing recovery information is preserved."
+                ) from None
 
             resolved = replace(
                 intervention,

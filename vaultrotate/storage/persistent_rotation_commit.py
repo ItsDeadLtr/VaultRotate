@@ -1,3 +1,12 @@
+from vaultrotate.storage.account_policy_guard import (
+    require_stored_account_allowed,
+    AccountPolicyGuardError,
+)
+
+from vaultrotate.security.account_access_policy import (
+    AccountOperation,
+)
+
 from vaultrotate.storage.credential_version import (
     CredentialVersionError,
 )
@@ -133,6 +142,20 @@ class PersistentRotationCommitter:
                 raise RotationCommitError(
                     "Credential version validation failed. "
                     "Recovery information has been preserved."
+                ) from None
+
+            try:
+                require_stored_account_allowed(
+                    connection,
+                    self._journal._require_key(),
+                    task.account_id,
+                    AccountOperation.CHANGE_PASSWORD,
+                )
+
+            except AccountPolicyGuardError:
+                raise RotationCommitError(
+                    "Account automation is not authorized. "
+                    "Existing recovery information is preserved."
                 ) from None
 
             record = decrypt_recovery(

@@ -1,3 +1,6 @@
+from vaultrotate.core.models import Credential
+from vaultrotate.storage.credentials import CredentialStore
+
 import sqlite3
 
 import pytest
@@ -32,6 +35,17 @@ def environment(tmp_path):
 
     vault = Vault(path)
     vault.create(MASTER)
+
+    for account_id in ('dummy-account',):
+        CredentialStore(vault).add(
+            Credential(
+                id=account_id,
+                name="Dummy Rotation Account",
+                url="https://example.invalid",
+                username="dummy-user",
+                password="Dummy-Original-Password!2026",
+            )
+        )
 
     journal = RecoveryJournal(vault, path)
     journal.initialize()

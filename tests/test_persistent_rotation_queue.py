@@ -53,6 +53,17 @@ def environment(tmp_path):
     vault = Vault(path)
     vault.create(MASTER)
 
+    for account_id in ('dummy-account', 'medium', 'critical', 'high', 'first', 'second', 'third'):
+        CredentialStore(vault).add(
+            Credential(
+                id=account_id,
+                name="Dummy Rotation Account",
+                url="https://example.invalid",
+                username="dummy-user",
+                password="Dummy-Original-Password!2026",
+            )
+        )
+
     journal = RecoveryJournal(vault, path)
     journal.initialize()
 
@@ -374,6 +385,8 @@ def test_populate_from_report(environment):
         password="password",
     )
 
+    CredentialStore(environment[0]).add(credential)
+
     report = analyze_credentials([
         credential,
     ])
@@ -395,6 +408,8 @@ def test_population_duplicate_prevention(
         username="dummy-user",
         password="password",
     )
+
+    CredentialStore(environment[0]).add(credential)
 
     report = analyze_credentials([
         credential,
@@ -429,6 +444,11 @@ def build_protected_lifecycle(journal, repository, task):
 def create_test_account(environment, account_id):
 
     vault = environment[0]
+
+    existing = CredentialStore(vault).get(account_id)
+
+    if existing is not None:
+        return existing
 
     credential = Credential(
         id=account_id,

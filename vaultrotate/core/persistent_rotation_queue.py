@@ -1,3 +1,7 @@
+from vaultrotate.storage.rotation_repository import (
+    RotationAdmissionError,
+)
+
 from vaultrotate.core.rotation import (
     RotationState,
     create_rotation_task,
@@ -57,6 +61,7 @@ class PersistentRotationQueue:
         return self._repository.add(task)
 
     def populate_from_report(self, report):
+
         added = []
 
         plan = build_remediation_plan(
@@ -76,10 +81,19 @@ class PersistentRotationQueue:
             ):
                 continue
 
-            task = self.add(
-                recommendation.account_id,
-                recommendation.risk_score,
-            )
+            try:
+
+                task = self.add(
+                    recommendation.account_id,
+                    recommendation.risk_score,
+                )
+
+            except RotationAdmissionError:
+
+                # Policy-denied accounts remain
+                # available for manual rotation.
+
+                continue
 
             added.append(task)
 
@@ -89,7 +103,12 @@ class PersistentRotationQueue:
         return self._repository.list_tasks()
 
     def pending_tasks(self):
+
         return self._repository.pending_tasks()
+
+    def blocked_pending_tasks(self):
+
+        return self._repository.blocked_pending_tasks()
 
     def next_pending(self):
         pending = self.pending_tasks()

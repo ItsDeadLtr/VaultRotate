@@ -1,3 +1,12 @@
+from vaultrotate.storage.account_policy_guard import (
+    require_stored_account_allowed,
+    AccountPolicyGuardError,
+)
+
+from vaultrotate.security.account_access_policy import (
+    AccountOperation,
+)
+
 from vaultrotate.storage.intervention_guard import (
     require_no_pending_intervention,
     InterventionGuardError,
@@ -178,6 +187,20 @@ class ProtectedRotation:
                     "Unresolved recovery record exists."
                 )
 
+            try:
+                require_stored_account_allowed(
+                    connection,
+                    self._journal._require_key(),
+                    task.account_id,
+                    AccountOperation.CHANGE_PASSWORD,
+                )
+
+            except AccountPolicyGuardError:
+                raise ProtectedRotationError(
+                    "Account automation is not authorized. "
+                    "Existing recovery information is preserved."
+                ) from None
+
             encrypted_data = encrypt_recovery(
                 self._journal._require_key(),
                 task.id,
@@ -255,6 +278,20 @@ class ProtectedRotation:
                 task,
             )
 
+            try:
+                require_stored_account_allowed(
+                    connection,
+                    self._journal._require_key(),
+                    task.account_id,
+                    AccountOperation.CHANGE_PASSWORD,
+                )
+
+            except AccountPolicyGuardError:
+                raise ProtectedRotationError(
+                    "Account automation is not authorized. "
+                    "Existing recovery information is preserved."
+                ) from None
+
             self._advance(
                 connection,
                 task,
@@ -289,6 +326,20 @@ class ProtectedRotation:
 
             self._require_recovery(connection, task)
 
+            try:
+                require_stored_account_allowed(
+                    connection,
+                    self._journal._require_key(),
+                    task.account_id,
+                    AccountOperation.CHANGE_PASSWORD,
+                )
+
+            except AccountPolicyGuardError:
+                raise ProtectedRotationError(
+                    "Account automation is not authorized. "
+                    "Existing recovery information is preserved."
+                ) from None
+
             updated = self._advance(
                 connection,
                 task,
@@ -321,6 +372,20 @@ class ProtectedRotation:
             )
 
             self._require_recovery(connection, task)
+
+            try:
+                require_stored_account_allowed(
+                    connection,
+                    self._journal._require_key(),
+                    task.account_id,
+                    AccountOperation.VERIFY_PASSWORD,
+                )
+
+            except AccountPolicyGuardError:
+                raise ProtectedRotationError(
+                    "Account automation is not authorized. "
+                    "Existing recovery information is preserved."
+                ) from None
 
             updated = self._advance(
                 connection,

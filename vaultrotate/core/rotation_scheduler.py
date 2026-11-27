@@ -1,3 +1,11 @@
+from vaultrotate.storage.execution_account_guard import (
+    require_execution_account_allowed,
+)
+
+from vaultrotate.security.account_access_policy import (
+    AccountOperation,
+)
+
 from vaultrotate.storage.rotation_lock import ownership_cancellation_callback
 
 from vaultrotate.storage.rotation_lock import (
@@ -160,6 +168,7 @@ class RotationScheduler:
                         mode,
                         max_accounts,
                         ownership_cancellation_callback(lease, self._queue._repository._journal._path, self._queue._repository._journal._vault, cancellation_callback),
+                        lease,
                     )
 
             except RotationLockError as error:
@@ -174,6 +183,7 @@ class RotationScheduler:
         mode,
         max_accounts,
         cancellation_callback,
+        lease,
     ):
 
         events = []
@@ -251,6 +261,13 @@ class RotationScheduler:
 
                 attempted += 1
 
+                require_execution_account_allowed(
+                    self._queue._repository._journal,
+                    lease,
+                    task.id,
+                    AccountOperation.AUTHENTICATE,
+                )
+
                 result = self._adapter(task)
 
                 if not isinstance(
@@ -319,6 +336,13 @@ class RotationScheduler:
                         ready_task_id=task.id,
                     )
 
+                require_execution_account_allowed(
+                    self._queue._repository._journal,
+                    lease,
+                    task.id,
+                    AccountOperation.HANDLE_CHALLENGE,
+                )
+
                 disposition = determine_disposition(
                     result.challenge_type,
                     result.stage,
@@ -361,6 +385,13 @@ class RotationScheduler:
                     return report(
                         SchedulerStatus.RECOVERY_REQUIRED
                     )
+
+                require_execution_account_allowed(
+                    self._queue._repository._journal,
+                    lease,
+                    task.id,
+                    AccountOperation.HANDLE_CHALLENGE,
+                )
 
                 self._deferral.defer(
                     task.id,

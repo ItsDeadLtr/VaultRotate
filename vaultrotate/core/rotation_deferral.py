@@ -1,3 +1,12 @@
+from vaultrotate.storage.account_policy_guard import (
+    require_stored_account_allowed,
+    AccountPolicyGuardError,
+)
+
+from vaultrotate.security.account_access_policy import (
+    AccountOperation,
+)
+
 from vaultrotate.core.rotation import (
     RotationState,
     transition,
@@ -158,6 +167,20 @@ class RotationDeferralController:
                         "An unresolved intervention "
                         "already exists."
                     )
+
+            try:
+                require_stored_account_allowed(
+                    connection,
+                    self._journal._require_key(),
+                    task.account_id,
+                    AccountOperation.HANDLE_CHALLENGE,
+                )
+
+            except AccountPolicyGuardError:
+                raise RotationDeferralError(
+                    "Account automation is not authorized. "
+                    "Existing recovery information is preserved."
+                ) from None
 
             encrypted_data = encrypt_intervention(
                 self._journal._require_key(),

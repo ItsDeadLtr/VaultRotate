@@ -50,8 +50,9 @@ class ActionRequiredPage(QWidget):
         layout.addWidget(heading)
 
         description = QLabel(
-            "Review accounts requiring authentication "
-            "or manual intervention."
+            "Review authentication challenges, restricted "
+            "accounts, manual rotation requirements and "
+            "recovery actions."
         )
 
         description.setWordWrap(True)
@@ -79,6 +80,14 @@ class ActionRequiredPage(QWidget):
             metrics, "Other Actions", 1, 1
         )
 
+        self.restricted_label = self._metric(
+            metrics, "Restricted Accounts", 1, 2
+        )
+
+        self.manual_only_label = self._metric(
+            metrics, "Manual Rotation Only", 2, 0
+        )
+
         layout.addLayout(metrics)
 
         controls = QHBoxLayout()
@@ -86,7 +95,7 @@ class ActionRequiredPage(QWidget):
         self.search_input = QLineEdit()
 
         self.search_input.setPlaceholderText(
-            "Search accounts, websites or challenges..."
+            "Search accounts, websites, categories or restrictions..."
         )
 
         self.search_input.setClearButtonEnabled(True)
@@ -112,7 +121,7 @@ class ActionRequiredPage(QWidget):
         layout.addWidget(self.status_label)
 
         self.table = QTableWidget()
-        self.table.setColumnCount(7)
+        self.table.setColumnCount(9)
 
         self.table.setHorizontalHeaderLabels([
             "Account",
@@ -122,6 +131,8 @@ class ActionRequiredPage(QWidget):
             "Category",
             "Stage",
             "Action",
+            "Account Type",
+            "Restriction Reason",
         ])
 
         self.table.setEditTriggers(
@@ -163,10 +174,12 @@ class ActionRequiredPage(QWidget):
         layout.addLayout(actions)
 
         notice = QLabel(
-            "Deferred accounts are excluded from automatic "
-            "rotation until explicitly resolved. Resuming "
-            "does not bypass authentication or immediately "
-            "change a password."
+            "Restricted accounts cannot be accessed or "
+            "rotated automatically. Change their passwords "
+            "manually through the service's official website. "
+            "An automation restriction does not necessarily "
+            "mean a password is compromised. "
+            "Resumption never bypasses CAPTCHA or 2FA."
         )
 
         notice.setWordWrap(True)
@@ -296,6 +309,14 @@ class ActionRequiredPage(QWidget):
             str(self._report.other_count)
         )
 
+        self.restricted_label.setText(
+            str(self._report.restricted_count)
+        )
+
+        self.manual_only_label.setText(
+            str(self._report.manual_only_count)
+        )
+
     def _selected_item(self):
 
         selection = self.table.selectionModel()
@@ -319,7 +340,7 @@ class ActionRequiredPage(QWidget):
 
         for item in self._report.items:
 
-            if item.intervention_id == identifier:
+            if item.row_id == identifier:
                 return item
 
         return None
@@ -338,6 +359,9 @@ class ActionRequiredPage(QWidget):
                 False,
             )
             and item is not None
+            and not item.is_restricted
+            and not item.manual_only
+            and item.intervention_id is not None
             and item.can_resume
         )
 
@@ -477,15 +501,38 @@ class ActionRequiredPage(QWidget):
                 item.category,
                 item.stage,
                 item.disposition,
+                item.account_category or "Not classified",
+                item.restriction_reason or "—",
             )
 
             for column, value in enumerate(values):
 
                 cell = QTableWidgetItem(str(value))
 
+                if item.is_restricted:
+
+                    cell.setToolTip(
+                        "Restricted account. "
+                        "Automated website access is prohibited. "
+                        "Password changes must be performed manually."
+                    )
+
+                elif item.manual_only:
+
+                    cell.setToolTip(
+                        "This account is not authorized "
+                        "for automated rotation."
+                    )
+
+                if column == 8 and item.restriction_reason:
+
+                    cell.setToolTip(
+                        item.restriction_reason
+                    )
+
                 cell.setData(
                     Qt.ItemDataRole.UserRole,
-                    item.intervention_id,
+                    item.row_id,
                 )
 
                 self.table.setItem(
@@ -499,14 +546,14 @@ class ActionRequiredPage(QWidget):
         if self._load_failed:
 
             message = (
-                "Unable to load authentication actions. "
+                "Unable to load account actions. "
                 "Vault or intervention data requires review."
             )
 
         elif self._report.total == 0:
 
             message = (
-                "No pending authentication actions."
+                "No pending account actions."
             )
 
         elif not items:

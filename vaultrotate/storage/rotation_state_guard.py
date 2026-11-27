@@ -1,3 +1,8 @@
+from vaultrotate.storage.cancellation_guard import (
+    require_no_execution_claim,
+    CancellationGuardError,
+)
+
 from vaultrotate.core.rotation import RotationState
 
 
@@ -29,6 +34,14 @@ def require_generic_transition_allowed(
             "This transition requires the protected "
             "rotation lifecycle."
         )
+
+    try:
+        require_no_execution_claim(connection)
+
+    except CancellationGuardError as error:
+        raise RotationStateGuardError(
+            str(error)
+        ) from None
 
     recovery = connection.execute(
         """
