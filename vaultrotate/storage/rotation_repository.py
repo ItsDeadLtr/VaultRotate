@@ -1,3 +1,7 @@
+from vaultrotate.storage.claim_resolution_history import (
+    initialize_claim_history,
+)
+
 from vaultrotate.storage.manual_recovery_history import (
     initialize_history,
 )
@@ -86,6 +90,7 @@ class RotationRepository:
             )
 
             initialize_history(connection)
+            initialize_claim_history(connection)
 
     @staticmethod
     def _deserialize(row):
