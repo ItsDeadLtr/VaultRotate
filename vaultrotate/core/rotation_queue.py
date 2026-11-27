@@ -29,6 +29,8 @@ class QueueStatistics:
     recovery_required: int
     deferred: int = 0
 
+    manually_reconciled: int = 0
+
 
 class RotationQueue:
 
@@ -211,6 +213,7 @@ class RotationQueue:
                 state in in_progress
                 for state in states
             ),
+            manually_reconciled=states.count(RotationState.MANUALLY_RECONCILED),
             completed=states.count(
                 RotationState.COMPLETED
             ),

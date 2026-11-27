@@ -95,12 +95,13 @@ def require_legacy_commit_allowed(
         WHERE id = ?
            OR (
                account_id = ?
-               AND state NOT IN (?, ?, ?)
+               AND state NOT IN (?, ?, ?, ?)
            )
         """,
         (
             task.id,
             task.account_id,
+            RotationState.MANUALLY_RECONCILED.value,
             RotationState.COMPLETED.value,
             RotationState.CANCELLED.value,
             RotationState.FAILED.value,

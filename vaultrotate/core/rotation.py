@@ -12,6 +12,7 @@ class RotationState(str, Enum):
     VERIFIED = "Password verified"
     SAVED = "Vault updated"
     COMPLETED = "Rotation completed"
+    MANUALLY_RECONCILED = "Manually reconciled"
     CANCELLED = "Cancelled"
     FAILED = "Failed"
     RECOVERY_REQUIRED = "Recovery required"
@@ -56,6 +57,7 @@ ALLOWED_TRANSITIONS = {
     }),
 
     RotationState.COMPLETED: frozenset(),
+    RotationState.MANUALLY_RECONCILED: frozenset(),
     RotationState.CANCELLED: frozenset(),
     RotationState.FAILED: frozenset(),
     RotationState.DEFERRED: frozenset({
@@ -66,6 +68,7 @@ ALLOWED_TRANSITIONS = {
 
 
 TERMINAL_STATES = frozenset({
+    RotationState.MANUALLY_RECONCILED,
     RotationState.COMPLETED,
     RotationState.CANCELLED,
     RotationState.FAILED,

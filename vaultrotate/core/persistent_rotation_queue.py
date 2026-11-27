@@ -185,6 +185,7 @@ class PersistentRotationQueue:
                 state in in_progress
                 for state in states
             ),
+            manually_reconciled=states.count(RotationState.MANUALLY_RECONCILED),
             completed=states.count(
                 RotationState.COMPLETED
             ),

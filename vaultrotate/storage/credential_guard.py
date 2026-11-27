@@ -61,6 +61,7 @@ def inspect_protection(connection, account_id):
             FROM rotation_tasks
             WHERE account_id = ?
               AND state NOT IN (
+                  'Manually reconciled',
                   'Rotation completed',
                   'Cancelled',
                   'Failed'

@@ -65,14 +65,20 @@ class RotationRepository:
             connection.execute(
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS
-                    unique_active_rotation_account
+                    unique_active_rotation_account_v2
                 ON rotation_tasks(account_id)
                 WHERE state NOT IN (
+                    'Manually reconciled',
                     'Rotation completed',
                     'Cancelled',
                     'Failed'
                 )
                 """
+            )
+
+            connection.execute(
+                "DROP INDEX IF EXISTS "
+                "unique_active_rotation_account"
             )
 
     @staticmethod
