@@ -310,10 +310,35 @@ class ExecutionClaimStore:
 
             return None
 
-        return decrypt_claim(
+        claim = decrypt_claim(
             self._journal._require_key(),
             row[0],
         )
+
+        # Local import prevents a circular module dependency.
+        from vaultrotate.storage.claim_history_integrity import (
+            require_claim_not_resolved,
+        )
+
+        from vaultrotate.storage.claim_resolution_history import (
+            ClaimResolutionHistoryError,
+        )
+
+        try:
+
+            require_claim_not_resolved(
+                connection,
+                self._journal._require_key(),
+                claim.execution_id,
+            )
+
+        except ClaimResolutionHistoryError:
+
+            raise ExecutionClaimError(
+                "Execution claim history validation failed."
+            ) from None
+
+        return claim
 
     def _require_task(self, connection, task_id):
 
@@ -411,6 +436,27 @@ class ExecutionClaimStore:
                     "Existing recovery information is preserved."
                 ) from None
 
+            from vaultrotate.storage.claim_history_integrity import (
+                require_claim_not_resolved,
+            )
+
+            from vaultrotate.storage.claim_resolution_history import (
+                ClaimResolutionHistoryError,
+            )
+
+            try:
+
+                require_claim_not_resolved(
+                    connection,
+                    self._journal._require_key(),
+                    lease.execution_id,
+                )
+
+            except ClaimResolutionHistoryError:
+
+                raise ExecutionClaimError(
+                    "Execution claim history validation failed."
+                ) from None
             claim = ExecutionClaim(
                 execution_id=lease.execution_id,
                 task_id=task.id,

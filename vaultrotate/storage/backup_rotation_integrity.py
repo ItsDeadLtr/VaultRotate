@@ -1,3 +1,7 @@
+from vaultrotate.storage.claim_history_integrity import (
+    inspect_claim_history_integrity,
+)
+
 from vaultrotate.storage.manual_recovery_history_integrity import (
     inspect_manual_history_integrity,
 )
@@ -269,6 +273,17 @@ def verify_rotation_integrity(connection, key):
             manual_history.issues[0].message
         )
 
+    claim_history = inspect_claim_history_integrity(
+        connection,
+        key,
+        tasks,
+    )
+
+    if not claim_history.valid:
+
+        raise BackupRotationIntegrityError(
+            claim_history.issues[0].message
+        )
     required_recovery_states = {
         RotationState.GENERATED,
         RotationState.CHANGED,

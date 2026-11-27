@@ -1,3 +1,7 @@
+from vaultrotate.storage.claim_history_integrity import (
+    inspect_claim_history_integrity,
+)
+
 from vaultrotate.storage.manual_recovery_history_integrity import (
     inspect_manual_history_integrity,
 )
@@ -32,6 +36,8 @@ class RecoveryIssueType(str, Enum):
     INTERVENTION_INCONSISTENCY = "Authentication intervention inconsistency"
 
     MANUAL_HISTORY_INCONSISTENCY = "Manual reconciliation history inconsistency"
+
+    CLAIM_HISTORY_INCONSISTENCY = "Execution claim history inconsistency"
 
 
 @dataclass(frozen=True)
@@ -139,6 +145,20 @@ class RecoveryReconciler:
                     issue.message,
                 )
 
+            claim_history = inspect_claim_history_integrity(
+                connection,
+                key,
+                tasks,
+            )
+
+            for issue in claim_history.issues:
+
+                add_issue(
+                    issue.task_id or "",
+                    issue.account_id or "",
+                    RecoveryIssueType.CLAIM_HISTORY_INCONSISTENCY,
+                    issue.message,
+                )
             recovery_rows = connection.execute(
                 """
                 SELECT task_id,
