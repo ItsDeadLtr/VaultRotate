@@ -1,3 +1,8 @@
+from vaultrotate.storage.execution_transaction import (
+    execution_transaction,
+    ExecutionTransactionError,
+)
+
 import json
 import re
 
@@ -248,22 +253,20 @@ class ExecutionClaimStore:
     @contextmanager
     def _transaction(self, lease):
 
-        # Keep vault session invalidation synchronized
-        # with this short database transaction.
+        try:
 
-        with self._vault._session_lock:
-
-            self._require_owner(lease)
-
-            with self._journal._connection() as connection:
-
-                connection.execute("BEGIN IMMEDIATE")
-
-                self._require_owner(lease)
+            with execution_transaction(
+                self._journal,
+                lease,
+            ) as connection:
 
                 yield connection
 
-                self._require_owner(lease)
+        except ExecutionTransactionError:
+
+            raise ExecutionClaimError(
+                "Protected execution transaction failed."
+            ) from None
 
     def initialize(self, lease):
 
