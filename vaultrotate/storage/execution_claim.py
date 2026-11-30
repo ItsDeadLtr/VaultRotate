@@ -1,3 +1,8 @@
+from vaultrotate.storage.intervention_guard import (
+    require_no_pending_intervention,
+    InterventionGuardError,
+)
+
 from vaultrotate.storage.account_policy_guard import (
     require_stored_account_allowed,
     AccountPolicyGuardError,
@@ -300,19 +305,28 @@ class ExecutionClaimStore:
 
         row = connection.execute(
             """
-            SELECT encrypted_data
+            SELECT id, encrypted_data
             FROM execution_claims
-            WHERE id = 1
             """
-        ).fetchone()
+        ).fetchall()
 
-        if row is None:
+        if not row:
 
             return None
 
+        if (
+            len(row) != 1
+            or type(row[0][0]) is not int
+            or row[0][0] != 1
+        ):
+
+            raise ExecutionClaimError(
+                "Invalid persistent execution claim storage."
+            )
+
         claim = decrypt_claim(
             self._journal._require_key(),
-            row[0],
+            row[0][1],
         )
 
         # Local import prevents a circular module dependency.
@@ -416,6 +430,20 @@ class ExecutionClaimStore:
                     "Unresolved recovery information exists."
                 )
 
+            try:
+
+                require_no_pending_intervention(
+                    connection,
+                    self._journal._require_key(),
+                    task.id,
+                    task.account_id,
+                )
+
+            except InterventionGuardError:
+
+                raise ExecutionClaimError(
+                    "Authentication intervention requires reconciliation."
+                ) from None
             self._versions.require_current(
                 connection,
                 task.id,
