@@ -1,3 +1,11 @@
+from vaultrotate.storage.execution_claim import (
+    ExecutionClaimStore,
+)
+
+from vaultrotate.storage.rotation_lock import (
+    rotation_execution_lock,
+)
+
 from vaultrotate.core.rotation_executor import RotationExecutorError
 
 from vaultrotate.storage.rotation_commit import RotationCommitError
@@ -113,6 +121,41 @@ def environment(tmp_path):
     vault.lock()
 
 
+
+
+@pytest.fixture
+def owned_environment(environment):
+
+    vault = environment[0]
+    path = environment[1]
+    journal = environment[4]
+    task = environment[6]
+    versions = environment[7]
+    protected = environment[8]
+
+    claims = ExecutionClaimStore(
+        journal,
+        protected._repository,
+        versions,
+    )
+
+    with rotation_execution_lock(
+        path,
+        vault=vault,
+    ) as lease:
+
+        versions.bind(task.id)
+
+        claims.initialize(lease)
+
+        claims.acquire(
+            lease,
+            task.id,
+        )
+
+        yield (*environment, lease, claims)
+
+
 def stage(environment):
 
     task = environment[6]
@@ -124,6 +167,7 @@ def stage(environment):
     return protected.stage_replacement(
         task.id,
         REPLACEMENT,
+               lease=environment[10],
     )
 
 
@@ -135,7 +179,8 @@ def prepare(environment):
     protected = environment[8]
 
     return protected.prepare_website_change(
-        task.id
+        task.id,
+               lease=environment[10],
     )
 
 
@@ -146,10 +191,11 @@ def verify(environment):
     task = environment[6]
     protected = environment[8]
 
-    protected.confirm_website_changed(task.id)
+    protected.confirm_website_changed(task.id, lease=environment[10])
 
     return protected.confirm_password_verified(
-        task.id
+        task.id,
+               lease=environment[10],
     )
 
 
@@ -170,7 +216,8 @@ def modify_ciphertext(environment):
         )
 
 
-def test_complete_protected_rotation(environment):
+def test_complete_protected_rotation(owned_environment):
+    environment = owned_environment
 
     task = verify(environment)
 
@@ -192,22 +239,36 @@ def test_complete_protected_rotation(environment):
     assert environment[4].count() == 0
 
 
-def test_missing_binding_blocks_staging(environment):
+def test_missing_binding_blocks_staging(owned_environment):
+    environment = owned_environment
+
+    with sqlite3.connect(environment[1]) as connection:
+
+        connection.execute(
+            """
+            DELETE FROM rotation_versions
+            WHERE task_id = ?
+            """,
+            (environment[6].id,),
+        )
+
 
     task = environment[6]
     protected = environment[8]
 
-    with pytest.raises(RotationVersionError):
+    with pytest.raises(ProtectedRotationError):
 
         protected.stage_replacement(
             task.id,
             REPLACEMENT,
+            lease=environment[10],
         )
 
     assert environment[4].count() == 0
 
 
-def test_stale_version_blocks_staging(environment):
+def test_stale_version_blocks_staging(owned_environment):
+    environment = owned_environment
 
     task = environment[6]
     versions = environment[7]
@@ -217,11 +278,12 @@ def test_stale_version_blocks_staging(environment):
 
     modify_ciphertext(environment)
 
-    with pytest.raises(CredentialVersionError):
+    with pytest.raises(ProtectedRotationError):
 
         protected.stage_replacement(
             task.id,
             REPLACEMENT,
+            lease=environment[10],
         )
 
     assert environment[4].count() == 0
@@ -232,7 +294,8 @@ def test_stale_version_blocks_staging(environment):
     )
 
 
-def test_stale_version_blocks_preparation(environment):
+def test_stale_version_blocks_preparation(owned_environment):
+    environment = owned_environment
 
     stage(environment)
 
@@ -240,10 +303,11 @@ def test_stale_version_blocks_preparation(environment):
 
     task = environment[6]
 
-    with pytest.raises(CredentialVersionError):
+    with pytest.raises(ProtectedRotationError):
 
         environment[8].prepare_website_change(
-            task.id
+            task.id,
+            lease=environment[10],
         )
 
     assert environment[4].count() == 1
@@ -254,7 +318,8 @@ def test_stale_version_blocks_preparation(environment):
     )
 
 
-def test_stale_version_blocks_confirmation(environment):
+def test_stale_version_blocks_confirmation(owned_environment):
+    environment = owned_environment
 
     prepare(environment)
 
@@ -262,10 +327,11 @@ def test_stale_version_blocks_confirmation(environment):
 
     task = environment[6]
 
-    with pytest.raises(CredentialVersionError):
+    with pytest.raises(ProtectedRotationError):
 
         environment[8].confirm_website_changed(
-            task.id
+            task.id,
+            lease=environment[10],
         )
 
     assert environment[4].count() == 1
@@ -276,7 +342,8 @@ def test_stale_version_blocks_confirmation(environment):
     )
 
 
-def test_stale_version_blocks_verification(environment):
+def test_stale_version_blocks_verification(owned_environment):
+    environment = owned_environment
 
     prepare(environment)
 
@@ -284,21 +351,24 @@ def test_stale_version_blocks_verification(environment):
     protected = environment[8]
 
     protected.confirm_website_changed(
-        task.id
+        task.id,
+        lease=environment[10],
     )
 
     modify_ciphertext(environment)
 
-    with pytest.raises(CredentialVersionError):
+    with pytest.raises(ProtectedRotationError):
 
         protected.confirm_password_verified(
-            task.id
+            task.id,
+            lease=environment[10],
         )
 
     assert environment[4].count() == 1
 
 
-def test_stale_version_blocks_finalization(environment):
+def test_stale_version_blocks_finalization(owned_environment):
+    environment = owned_environment
 
     task = verify(environment)
 
@@ -316,7 +386,8 @@ def test_stale_version_blocks_finalization(environment):
     )
 
 
-def test_missing_binding_blocks_finalization(environment):
+def test_missing_binding_blocks_finalization(owned_environment):
+    environment = owned_environment
 
     task = verify(environment)
 
@@ -337,7 +408,8 @@ def test_missing_binding_blocks_finalization(environment):
     assert environment[4].count() == 1
 
 
-def test_tampered_binding_blocks_preparation(environment):
+def test_tampered_binding_blocks_preparation(owned_environment):
+    environment = owned_environment
 
     stage(environment)
 
@@ -354,16 +426,18 @@ def test_tampered_binding_blocks_preparation(environment):
             (b"invalid", task.id),
         )
 
-    with pytest.raises(RotationVersionError):
+    with pytest.raises(ProtectedRotationError):
 
         environment[8].prepare_website_change(
-            task.id
+            task.id,
+            lease=environment[10],
         )
 
     assert environment[4].count() == 1
 
 
-def test_atomic_staging_rollback(environment):
+def test_atomic_staging_rollback(owned_environment):
+    environment = owned_environment
 
     task = environment[6]
     environment[7].bind(task.id)
@@ -383,11 +457,12 @@ def test_atomic_staging_rollback(environment):
             """
         )
 
-    with pytest.raises(sqlite3.DatabaseError):
+    with pytest.raises(ProtectedRotationError):
 
         environment[8].stage_replacement(
             task.id,
             REPLACEMENT,
+            lease=environment[10],
         )
 
     assert environment[4].count() == 0
@@ -398,7 +473,8 @@ def test_atomic_staging_rollback(environment):
     )
 
 
-def test_preparation_failure_preserves_record(environment):
+def test_preparation_failure_preserves_record(owned_environment):
+    environment = owned_environment
 
     stage(environment)
 
@@ -419,10 +495,11 @@ def test_preparation_failure_preserves_record(environment):
             """
         )
 
-    with pytest.raises(sqlite3.DatabaseError):
+    with pytest.raises(ProtectedRotationError):
 
         environment[8].prepare_website_change(
-            task.id
+            task.id,
+            lease=environment[10],
         )
 
     assert environment[4].count() == 1
@@ -433,7 +510,8 @@ def test_preparation_failure_preserves_record(environment):
     )
 
 
-def test_duplicate_staging_rejected(environment):
+def test_duplicate_staging_rejected(owned_environment):
+    environment = owned_environment
 
     stage(environment)
 
@@ -444,12 +522,14 @@ def test_duplicate_staging_rejected(environment):
         environment[8].stage_replacement(
             task.id,
             REPLACEMENT,
+            lease=environment[10],
         )
 
     assert environment[4].count() == 1
 
 
-def test_unprepared_change_rejected(environment):
+def test_unprepared_change_rejected(owned_environment):
+    environment = owned_environment
 
     stage(environment)
 
@@ -458,11 +538,13 @@ def test_unprepared_change_rejected(environment):
     with pytest.raises(ProtectedRotationError):
 
         environment[8].confirm_website_changed(
-            task.id
+            task.id,
+            lease=environment[10],
         )
 
 
-def test_preparation_returns_correct_password(environment):
+def test_preparation_returns_correct_password(owned_environment):
+    environment = owned_environment
 
     password = prepare(environment)
 
@@ -471,7 +553,8 @@ def test_preparation_returns_correct_password(environment):
     assert REPLACEMENT not in repr(password)
 
 
-def test_preparation_persists_recovery_state(environment):
+def test_preparation_persists_recovery_state(owned_environment):
+    environment = owned_environment
 
     prepare(environment)
 
@@ -483,7 +566,8 @@ def test_preparation_persists_recovery_state(environment):
     )
 
 
-def test_locked_vault_blocks_preparation(environment):
+def test_locked_vault_blocks_preparation(owned_environment):
+    environment = owned_environment
 
     stage(environment)
 
@@ -491,14 +575,16 @@ def test_locked_vault_blocks_preparation(environment):
 
     environment[0].lock()
 
-    with pytest.raises(RecoveryJournalError):
+    with pytest.raises(ProtectedRotationError):
 
         environment[8].prepare_website_change(
-            task.id
+            task.id,
+            lease=environment[10],
         )
 
 
-def test_original_preserved_before_commit(environment):
+def test_original_preserved_before_commit(owned_environment):
+    environment = owned_environment
 
     task = verify(environment)
 
@@ -512,7 +598,8 @@ def test_original_preserved_before_commit(environment):
     )
 
 
-def test_finalization_is_idempotent(environment):
+def test_finalization_is_idempotent(owned_environment):
+    environment = owned_environment
 
     task = verify(environment)
 

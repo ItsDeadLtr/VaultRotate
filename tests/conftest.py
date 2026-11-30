@@ -8,6 +8,8 @@ from vaultrotate.core import (
 from vaultrotate.storage import (
     persistent_rotation_commit,
     execution_claim,
+    lifecycle_transaction,
+    execution_admission,
 )
 
 from pathlib import Path
@@ -184,6 +186,8 @@ def isolate_legacy_rotation_simulations(
         rotation_deferral,
         persistent_rotation_commit,
         execution_claim,
+        lifecycle_transaction,
+        execution_admission,
     ):
 
         monkeypatch.setattr(

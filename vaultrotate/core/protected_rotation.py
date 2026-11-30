@@ -1,3 +1,10 @@
+from contextlib import contextmanager
+
+from vaultrotate.storage.lifecycle_transaction import (
+    lifecycle_transaction,
+    LifecycleTransactionError,
+)
+
 from vaultrotate.storage.account_policy_guard import (
     require_stored_account_allowed,
     AccountPolicyGuardError,
@@ -45,6 +52,35 @@ class ProtectedRotation:
         self._journal = journal
         self._repository = repository
         self._versions = versions
+
+
+    @contextmanager
+    def _lifecycle_transaction(
+        self,
+        lease,
+        task_id,
+        target_state,
+    ):
+
+        try:
+
+            with lifecycle_transaction(
+                self._journal,
+                self._repository,
+                self._versions,
+                lease,
+                task_id,
+                target_state=target_state,
+            ) as connection:
+
+                yield connection
+
+        except LifecycleTransactionError as error:
+
+            raise ProtectedRotationError(
+                str(error)
+            ) from None
+
 
     def _require_task(self, connection, task_id):
 
@@ -137,11 +173,15 @@ class ProtectedRotation:
         self,
         task_id,
         replacement_password,
+        *,
+        lease,
     ):
 
-        with self._journal._connection() as connection:
-
-            connection.execute("BEGIN IMMEDIATE")
+        with self._lifecycle_transaction(
+            lease,
+            task_id,
+            RotationState.GENERATED,
+        ) as connection:
 
             task = self._require_task(
                 connection,
@@ -236,11 +276,13 @@ class ProtectedRotation:
 
         return updated
 
-    def prepare_website_change(self, task_id):
+    def prepare_website_change(self, task_id, *, lease):
 
-        with self._journal._connection() as connection:
-
-            connection.execute("BEGIN IMMEDIATE")
+        with self._lifecycle_transaction(
+            lease,
+            task_id,
+            RotationState.RECOVERY_REQUIRED,
+        ) as connection:
 
             task = self._require_task(
                 connection,
@@ -302,11 +344,13 @@ class ProtectedRotation:
         # precautionary recovery state is committed.
         return record.replacement_password
 
-    def confirm_website_changed(self, task_id):
+    def confirm_website_changed(self, task_id, *, lease):
 
-        with self._journal._connection() as connection:
-
-            connection.execute("BEGIN IMMEDIATE")
+        with self._lifecycle_transaction(
+            lease,
+            task_id,
+            RotationState.CHANGED,
+        ) as connection:
 
             task = self._require_task(
                 connection,
@@ -348,11 +392,13 @@ class ProtectedRotation:
 
         return updated
 
-    def confirm_password_verified(self, task_id):
+    def confirm_password_verified(self, task_id, *, lease):
 
-        with self._journal._connection() as connection:
-
-            connection.execute("BEGIN IMMEDIATE")
+        with self._lifecycle_transaction(
+            lease,
+            task_id,
+            RotationState.VERIFIED,
+        ) as connection:
 
             task = self._require_task(
                 connection,

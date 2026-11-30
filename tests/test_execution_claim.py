@@ -591,13 +591,14 @@ def test_completed_claim_can_be_resolved(
         protected.stage_replacement(
             task.id,
             REPLACEMENT,
+            lease=lease,
         )
 
-        protected.prepare_website_change(task.id)
+        protected.prepare_website_change(task.id, lease=lease)
 
-        protected.confirm_website_changed(task.id)
+        protected.confirm_website_changed(task.id, lease=lease)
 
-        protected.confirm_password_verified(task.id)
+        protected.confirm_password_verified(task.id, lease=lease)
 
         environment["committer"].finalize(task.id)
 
@@ -653,6 +654,7 @@ def test_recovery_prevents_claim_resolution(
         environment["protected"].stage_replacement(
             task.id,
             REPLACEMENT,
+            lease=lease,
         )
 
         with pytest.raises(ExecutionClaimError):

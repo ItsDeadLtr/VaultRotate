@@ -318,8 +318,7 @@ class ProtectedRotationExecutor:
 
             self._protected.stage_replacement(
                 task_id,
-                replacement,
-            )
+                replacement, lease=lease)
 
             replacement = None
 
@@ -340,8 +339,7 @@ class ProtectedRotationExecutor:
 
             replacement = (
                 self._protected.prepare_website_change(
-                    task_id
-                )
+                    task_id, lease=lease)
             )
 
             if cancelled():
@@ -389,8 +387,7 @@ class ProtectedRotationExecutor:
             )
 
             self._protected.confirm_website_changed(
-                task_id
-            )
+                task_id, lease=lease)
 
             if cancelled():
 
@@ -426,8 +423,7 @@ class ProtectedRotationExecutor:
             )
 
             self._protected.confirm_password_verified(
-                task_id
-            )
+                task_id, lease=lease)
 
             if cancelled():
 
