@@ -1,3 +1,12 @@
+from vaultrotate.security.claim_review_token import (
+    ClaimReviewAuthenticator,
+    ClaimReviewTokenError,
+)
+
+from vaultrotate.storage.manual_recovery_authorization import (
+    require_transaction_reauthentication,
+)
+
 import hashlib
 import hmac
 
@@ -85,6 +94,12 @@ class StaleClaimReview:
 
     session_epoch: int
 
+    issued_at_ns: int = 0
+
+    expires_at_ns: int = 0
+
+    authentication_tag: str = ""
+
     @property
     def can_request_resolution(self):
 
@@ -171,6 +186,8 @@ class StaleClaimResolutionController:
 
         self._vault = journal._vault
 
+        self._review_authenticator = ClaimReviewAuthenticator()
+
     def review(self):
 
         try:
@@ -204,14 +221,16 @@ class StaleClaimResolutionController:
                             "The vault must be unlocked."
                         )
 
-                    return StaleClaimReview(
-                        report=report,
-                        database_fingerprint=(
-                            fingerprint_database_snapshot(
-                                connection
-                            )
-                        ),
-                        session_epoch=epoch,
+                    return self._review_authenticator.issue(
+                        StaleClaimReview(
+                            report=report,
+                            database_fingerprint=(
+                                fingerprint_database_snapshot(
+                                    connection
+                                )
+                            ),
+                            session_epoch=epoch,
+                        )
                     )
 
         except StaleClaimResolutionError:
@@ -245,6 +264,15 @@ class StaleClaimResolutionController:
                 "Invalid claim inspection report."
             )
 
+        try:
+
+            self._review_authenticator.verify(review)
+
+        except ClaimReviewTokenError as error:
+
+            raise StaleClaimResolutionError(
+                str(error)
+            ) from None
         if confirmed is not True:
 
             raise StaleClaimResolutionError(
@@ -349,28 +377,36 @@ class StaleClaimResolutionController:
                 "Review the claim again."
             )
 
-        # Reuse the transaction-bound authentication
-        # helper. For non-password resolutions, this
-        # internal request is only an authentication
-        # gate, not a recorded password outcome.
 
-        authorization_request = recovery_request
+        if recovery_request is not None:
 
-        if authorization_request is None:
-
-            authorization_request = ManualRecoveryRequest(
-                task_id=review.report.task_id,
-                outcome=ManualRecoveryOutcome.ORIGINAL_CONFIRMED,
-                confirmed=True,
+            require_manual_recovery_authorization(
+                self._journal,
+                connection,
+                lease,
+                recovery_request,
+                master_password,
             )
 
-        require_manual_recovery_authorization(
-            self._journal,
-            connection,
-            lease,
-            authorization_request,
-            master_password,
-        )
+        else:
+
+            require_transaction_reauthentication(
+                self._journal,
+                connection,
+                lease,
+                master_password,
+            )
+
+        # Recheck expiration after master password derivation.
+        try:
+
+            self._review_authenticator.verify(review)
+
+        except ClaimReviewTokenError as error:
+
+            raise StaleClaimResolutionError(
+                str(error)
+            ) from None
 
         current_fingerprint = (
             fingerprint_database_snapshot(connection)

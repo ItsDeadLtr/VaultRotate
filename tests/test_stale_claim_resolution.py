@@ -180,7 +180,20 @@ def test_review_fingerprint_is_stable(
 
     second = controller.review()
 
-    assert first == second
+    assert first.report == second.report
+
+    assert (
+        first.database_fingerprint
+        == second.database_fingerprint
+    )
+
+    assert first.session_epoch == second.session_epoch
+
+    assert first.authentication_tag
+
+    assert second.authentication_tag
+
+    assert first.issued_at_ns <= second.issued_at_ns
 
 
 def test_no_claim_cannot_be_resolved(

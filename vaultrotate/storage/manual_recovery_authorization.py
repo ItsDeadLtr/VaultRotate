@@ -38,6 +38,22 @@ def require_manual_recovery_authorization(
 
     request.require_confirmation()
 
+
+    return require_transaction_reauthentication(
+        journal,
+        connection,
+        lease,
+        master_password,
+    )
+
+
+def require_transaction_reauthentication(
+    journal,
+    connection,
+    lease,
+    master_password,
+):
+
     if not isinstance(
         connection,
         sqlite3.Connection,
