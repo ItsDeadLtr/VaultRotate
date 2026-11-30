@@ -1,3 +1,8 @@
+from vaultrotate.storage.database_snapshot import (
+    DatabaseSnapshotError,
+    fingerprint_database_snapshot as _fingerprint_database_snapshot,
+)
+
 from vaultrotate.security.claim_review_token import (
     ClaimReviewAuthenticator,
     ClaimReviewTokenError,
@@ -132,29 +137,17 @@ class StaleClaimResolutionResult:
 
 def fingerprint_database_snapshot(connection):
 
-    if not connection.in_transaction:
+    try:
+
+        return _fingerprint_database_snapshot(
+            connection
+        )
+
+    except DatabaseSnapshotError as error:
 
         raise StaleClaimResolutionError(
-            "Snapshot validation requires an active transaction."
-        )
-
-    digest = hashlib.sha256()
-
-    digest.update(
-        b"VaultRotate:claim-review-snapshot:v1\x00"
-    )
-
-    for statement in connection.iterdump():
-
-        encoded = statement.encode("utf-8")
-
-        digest.update(
-            len(encoded).to_bytes(8, "big")
-        )
-
-        digest.update(encoded)
-
-    return digest.hexdigest()
+            str(error)
+        ) from None
 
 
 class StaleClaimResolutionController:

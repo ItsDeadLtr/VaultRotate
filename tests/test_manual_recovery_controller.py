@@ -149,6 +149,7 @@ def reconcile(
     return controller.reconcile(
         request,
         master_password=SecretStr(master),
+        review=controller.review(task.id),
     )
 
 

@@ -1,3 +1,19 @@
+import hmac
+
+from vaultrotate.core.manual_recovery_review import (
+    ManualRecoveryReview,
+)
+
+from vaultrotate.security.claim_review_token import (
+    ClaimReviewAuthenticator,
+    ClaimReviewTokenError,
+)
+
+from vaultrotate.storage.database_snapshot import (
+    fingerprint_database_snapshot,
+    DatabaseSnapshotError,
+)
+
 from vaultrotate.storage.claim_history_integrity import (
     inspect_claim_history_integrity,
 )
@@ -127,6 +143,8 @@ class ManualRecoveryController:
 
         self._vault = journal._vault
 
+        self._review_authenticator = ClaimReviewAuthenticator()
+
         self._store = CredentialStore(
             self._vault
         )
@@ -136,6 +154,7 @@ class ManualRecoveryController:
         request,
         *,
         master_password,
+        review,
     ):
 
         if type(request) is not ManualRecoveryRequest:
@@ -172,6 +191,11 @@ class ManualRecoveryController:
                         master_password,
                     )
 
+                    self._require_valid_review(
+                        connection,
+                        request,
+                        review,
+                    )
                     result = self._reconcile(
                         connection,
                         request,
@@ -201,6 +225,7 @@ class ManualRecoveryController:
             AccountPolicyGuardError,
             RecoveryCryptoError,
             ManualRecoveryHistoryError,
+            DatabaseSnapshotError,
             sqlite3.Error,
         ):
 
@@ -208,6 +233,290 @@ class ManualRecoveryController:
                 "Manual recovery validation failed. "
                 "Recovery information has been preserved."
             ) from None
+
+
+    def review(self, task_id):
+
+        if (
+            not isinstance(task_id, str)
+            or not task_id.strip()
+            or len(task_id) > 256
+        ):
+
+            raise ManualRecoveryError(
+                "Invalid recovery task identifier."
+            )
+
+        if not self._vault.is_unlocked:
+
+            raise ManualRecoveryError(
+                "The vault must be unlocked."
+            )
+
+        try:
+
+            with rotation_execution_lock(
+                self._journal._path,
+                vault=self._vault,
+            ) as lease:
+
+                with execution_transaction(
+                    self._journal,
+                    lease,
+                ) as connection:
+
+                    connection.execute(
+                        "PRAGMA query_only = ON"
+                    )
+
+                    review = self._build_review(
+                        connection,
+                        task_id,
+                    )
+
+                    return self._review_authenticator.issue(
+                        review
+                    )
+
+        except ManualRecoveryError:
+
+            raise
+
+        except (
+            CancellationGuardError,
+            InterventionGuardError,
+        ) as error:
+
+            raise ManualRecoveryError(
+                str(error)
+            ) from None
+
+        except Exception:
+
+            raise ManualRecoveryError(
+                "Manual recovery review failed. "
+                "Recovery information has been preserved."
+            ) from None
+
+    def _build_review(self, connection, task_id):
+
+        key = self._journal._require_key()
+
+        require_no_execution_claim(connection)
+
+        _, tasks = self._load_tasks(connection)
+
+        task = tasks.get(task_id)
+
+        if task is None:
+
+            raise ManualRecoveryError(
+                "Recovery rotation task not found."
+            )
+
+        if task.state not in RECOVERABLE_STATES:
+
+            raise ManualRecoveryError(
+                "Rotation state does not permit "
+                "manual recovery."
+            )
+
+        if (
+            task.created_at.utcoffset() is None
+            or task.updated_at.utcoffset() is None
+            or task.updated_at < task.created_at
+        ):
+
+            raise ManualRecoveryError(
+                "Invalid rotation timestamps."
+            )
+
+        self._validate_integrity(
+            connection,
+            key,
+            tasks,
+        )
+
+        require_no_pending_intervention(
+            connection,
+            key,
+            task.id,
+            task.account_id,
+        )
+
+        decision = evaluate_stored_account(
+            connection,
+            key,
+            task.account_id,
+            AccountOperation.CHANGE_PASSWORD,
+        )
+
+        if decision.allowed or decision.reason is None:
+
+            raise ManualRecoveryError(
+                "Manual recovery account policy "
+                "could not be validated."
+            )
+
+        self._versions.require_current(
+            connection,
+            task.id,
+            task.account_id,
+        )
+
+        recovery_rows = connection.execute(
+            """
+            SELECT task_id, account_id, encrypted_data
+            FROM recovery_journal
+            WHERE task_id = ?
+               OR account_id = ?
+            """,
+            (task.id, task.account_id),
+        ).fetchall()
+
+        if len(recovery_rows) != 1:
+
+            raise ManualRecoveryError(
+                "Expected exactly one recovery record."
+            )
+
+        recovery_row = recovery_rows[0]
+
+        if (
+            recovery_row[0] != task.id
+            or recovery_row[1] != task.account_id
+        ):
+
+            raise ManualRecoveryError(
+                "Recovery record identity mismatch."
+            )
+
+        decrypt_recovery(
+            key,
+            task.id,
+            task.account_id,
+            recovery_row[2],
+        )
+
+        credential_row = connection.execute(
+            """
+            SELECT encrypted_data
+            FROM credentials
+            WHERE id = ?
+            """,
+            (task.account_id,),
+        ).fetchone()
+
+        if credential_row is None:
+
+            raise ManualRecoveryError(
+                "Original credential is missing."
+            )
+
+        epoch, unlocked = self._vault.session_snapshot()
+
+        if not unlocked:
+
+            raise ManualRecoveryError(
+                "The vault must be unlocked."
+            )
+
+        return ManualRecoveryReview(
+            task_id=task.id,
+            account_id=task.account_id,
+            state=task.state,
+            credential_fingerprint=fingerprint_ciphertext(
+                credential_row[0]
+            ),
+            recovery_fingerprint=fingerprint_ciphertext(
+                recovery_row[2]
+            ),
+            database_fingerprint=fingerprint_database_snapshot(
+                connection
+            ),
+            session_epoch=epoch,
+        )
+
+    def _require_valid_review(
+        self,
+        connection,
+        request,
+        review,
+    ):
+
+        if type(review) is not ManualRecoveryReview:
+
+            raise ManualRecoveryError(
+                "Authenticated recovery review required."
+            )
+
+        try:
+
+            self._review_authenticator.verify(
+                review
+            )
+
+        except ClaimReviewTokenError as error:
+
+            raise ManualRecoveryError(
+                str(error)
+            ) from None
+
+        if request.task_id != review.task_id:
+
+            raise ManualRecoveryError(
+                "Recovery review task identity mismatch."
+            )
+
+        if not self._vault.is_current_session(
+            review.session_epoch
+        ):
+
+            raise ManualRecoveryError(
+                "Vault session has changed. "
+                "Review the recovery records again."
+            )
+
+        current = self._build_review(
+            connection,
+            request.task_id,
+        )
+
+        if not hmac.compare_digest(
+            current.database_fingerprint,
+            review.database_fingerprint,
+        ):
+
+            raise ManualRecoveryError(
+                "Vault records have changed. "
+                "Review the recovery records again."
+            )
+
+        expected = replace(
+            review,
+            issued_at_ns=0,
+            expires_at_ns=0,
+            authentication_tag="",
+        )
+
+        if current != expected:
+
+            raise ManualRecoveryError(
+                "Recovery review is outdated."
+            )
+
+        try:
+
+            self._review_authenticator.verify(
+                review
+            )
+
+        except ClaimReviewTokenError as error:
+
+            raise ManualRecoveryError(
+                str(error)
+            ) from None
+
 
     def _load_tasks(self, connection):
 
