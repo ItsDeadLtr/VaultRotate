@@ -1,3 +1,7 @@
+from vaultrotate.storage.claim_history_integrity import (
+    inspect_claim_history_integrity,
+)
+
 import sqlite3
 
 from dataclasses import replace
@@ -252,6 +256,19 @@ class ManualRecoveryController:
             raise ManualRecoveryError(
                 "Manual recovery history consistency "
                 "check failed."
+            )
+
+
+        claim_history = inspect_claim_history_integrity(
+            connection,
+            key,
+            tasks,
+        )
+
+        if not claim_history.valid:
+
+            raise ManualRecoveryError(
+                "Execution claim history consistency check failed."
             )
 
     def _reconcile(

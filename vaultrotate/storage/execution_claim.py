@@ -457,6 +457,47 @@ class ExecutionClaimStore:
                 raise ExecutionClaimError(
                     "Execution claim history validation failed."
                 ) from None
+            # Validate existing histories before issuing a claim.
+            from vaultrotate.storage.claim_history_integrity import (
+                inspect_claim_history_integrity,
+            )
+
+            from vaultrotate.storage.manual_recovery_history_integrity import (
+                inspect_manual_history_integrity,
+            )
+
+            history_task_rows = connection.execute(
+                '''
+                SELECT id, account_id, risk_score,
+                       state, created_at, updated_at
+                FROM rotation_tasks
+                '''
+            ).fetchall()
+
+            history_tasks = {
+                row[0]: self._repository._deserialize(row)
+                for row in history_task_rows
+            }
+
+            history_key = self._journal._require_key()
+
+            claim_history_report = inspect_claim_history_integrity(
+                connection,
+                history_key,
+                history_tasks,
+            )
+
+            manual_history_report = inspect_manual_history_integrity(
+                connection,
+                history_key,
+                history_tasks,
+            )
+
+            if not claim_history_report.valid or not manual_history_report.valid:
+
+                raise ExecutionClaimError(
+                    "Existing reconciliation history is inconsistent."
+                )
             claim = ExecutionClaim(
                 execution_id=lease.execution_id,
                 task_id=task.id,

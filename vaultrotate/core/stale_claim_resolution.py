@@ -532,6 +532,15 @@ class StaleClaimResolutionController:
         #
         # Any subsequent failure rolls this back.
 
+        try:
+
+            self._review_authenticator.verify(review)
+
+        except ClaimReviewTokenError as error:
+
+            raise StaleClaimResolutionError(
+                str(error)
+            ) from None
         deleted = connection.execute(
             """
             DELETE FROM execution_claims
