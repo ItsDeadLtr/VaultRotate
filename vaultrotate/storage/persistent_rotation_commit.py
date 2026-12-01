@@ -1,3 +1,25 @@
+from contextlib import contextmanager
+
+from vaultrotate.storage.execution_transaction import (
+    execution_transaction,
+)
+
+from vaultrotate.storage.execution_claim import (
+    ExecutionClaimStore,
+)
+
+from vaultrotate.storage.lifecycle_transaction import (
+    require_claim_ciphertext,
+)
+
+from vaultrotate.storage.intervention_guard import (
+    require_no_pending_intervention,
+)
+
+from vaultrotate.storage.atomic_claim_completion import (
+    complete_execution_claim,
+)
+
 from vaultrotate.storage.account_policy_guard import (
     require_stored_account_allowed,
     AccountPolicyGuardError,
@@ -55,16 +77,41 @@ class PersistentRotationCommitter:
             raise RotationCommitError("Version store session mismatch.")
         self._versions = versions
 
-    def finalize(self, task_id):
-        key = self._journal._require_key()
+    @contextmanager
+    def _completion_transaction(self, lease):
+
+        try:
+
+            with execution_transaction(
+                self._journal,
+                lease,
+            ) as connection:
+
+                yield connection
+
+        except RotationCommitError:
+
+            raise
+
+        except Exception:
+
+            raise RotationCommitError(
+                "Protected finalization failed. "
+                "Recovery information has been preserved."
+            ) from None
+
+
+    def finalize(self, task_id, *, lease):
 
         store = CredentialStore(
             self._journal._vault
         )
 
-        with self._journal._connection() as connection:
+        with self._completion_transaction(
+            lease
+        ) as connection:
 
-            connection.execute("BEGIN IMMEDIATE")
+            key = self._journal._require_key()
 
             row = connection.execute(
                 """
@@ -85,21 +132,33 @@ class PersistentRotationCommitter:
 
             if task.state == RotationState.COMPLETED:
 
-                recovery = connection.execute(
-                    """
-                    SELECT 1 FROM recovery_journal
-                    WHERE task_id = ?
-                    """,
-                    (task.id,),
-                ).fetchone()
+                raise RotationCommitError(
+                    "Rotation has already been finalized."
+                )
 
-                if recovery is not None:
-                    raise RotationCommitError(
-                        "Completed task has unresolved "
-                        "recovery data."
-                    )
+            claims = ExecutionClaimStore(
+                self._journal,
+                self._repository,
+                self._versions,
+            )
 
-                return task
+            original_claim = claims.require_current(
+                connection,
+                lease,
+                task.id,
+                task.account_id,
+            )
+
+            original_claim_ciphertext = (
+                require_claim_ciphertext(connection)
+            )
+
+            require_no_pending_intervention(
+                connection,
+                key,
+                task.id,
+                task.account_id,
+            )
 
             if task.state != RotationState.VERIFIED:
                 raise RotationCommitError(
@@ -299,4 +358,46 @@ class PersistentRotationCommitter:
                 completed_row
             )
 
-        return completed
+            if (
+                completed is None
+                or completed.state != RotationState.COMPLETED
+                or completed.id != task.id
+                or completed.account_id != task.account_id
+                or completed.created_at != task.created_at
+                or completed.risk_score != task.risk_score
+            ):
+
+                raise RotationCommitError(
+                    "Final rotation identity validation failed."
+                )
+
+            final_credential = connection.execute(
+                '''
+                SELECT encrypted_data
+                FROM credentials
+                WHERE id = ?
+                ''',
+                (task.account_id,),
+            ).fetchone()
+
+            if (
+                final_credential is None
+                or final_credential[0] != encrypted_data
+            ):
+
+                raise RotationCommitError(
+                    "Final credential validation failed."
+                )
+
+            complete_execution_claim(
+                connection,
+                self._journal,
+                self._repository,
+                self._versions,
+                lease,
+                original_claim,
+                original_claim_ciphertext,
+                completed,
+            )
+
+            return completed

@@ -441,7 +441,8 @@ class ProtectedRotationExecutor:
             )
 
             completed = self._committer.finalize(
-                task_id
+                task_id,
+                lease=lease,
             )
 
             if (
