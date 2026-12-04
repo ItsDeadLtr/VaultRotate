@@ -397,8 +397,7 @@ class RotationScheduler:
                     task.id,
                     result.challenge_type,
                     result.stage,
-                    mode,
-                )
+                    mode, lease=lease)
 
                 deferred += 1
 

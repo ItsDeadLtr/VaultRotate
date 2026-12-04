@@ -1,3 +1,7 @@
+from vaultrotate.storage.cancellation_guard import (
+    require_no_execution_claim,
+)
+
 from vaultrotate.storage.account_policy_guard import (
     require_stored_account_allowed,
     AccountPolicyGuardError,
@@ -88,6 +92,20 @@ class RotationResumptionController:
             connection.execute("BEGIN IMMEDIATE")
 
             key = self._journal._require_key()
+
+            try:
+
+                require_no_execution_claim(
+                    connection
+                )
+
+            except Exception:
+
+                raise RotationResumptionError(
+                    "An unresolved execution claim "
+                    "prevents rotation resumption."
+                ) from None
+
 
             row = connection.execute(
                 """
