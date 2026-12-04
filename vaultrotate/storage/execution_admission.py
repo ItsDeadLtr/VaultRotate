@@ -191,6 +191,29 @@ class ExecutionAdmissionController:
                     task.account_id,
                 )
 
+
+                if task.state == RotationState.PENDING:
+
+                    unexpected_recovery = connection.execute(
+                        """
+                        SELECT 1
+                        FROM recovery_journal
+                        WHERE task_id = ?
+                           OR account_id = ?
+                        """,
+                        (
+                            task.id,
+                            task.account_id,
+                        ),
+                    ).fetchone()
+
+                    if unexpected_recovery is not None:
+
+                        raise ExecutionAdmissionError(
+                            "Pending rotation contains unresolved "
+                            "recovery information."
+                        )
+
                 if task.state in {
                     RotationState.GENERATED,
                     RotationState.RECOVERY_REQUIRED,
