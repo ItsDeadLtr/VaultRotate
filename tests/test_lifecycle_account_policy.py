@@ -1,3 +1,14 @@
+from contextlib import contextmanager
+
+from vaultrotate.security.account_access_policy import (
+    AccountOperation,
+)
+
+from vaultrotate.storage.account_policy_guard import (
+    AccountAutomationDeniedError,
+    require_stored_account_allowed,
+)
+
 import sqlite3
 
 from contextlib import closing
@@ -51,6 +62,71 @@ from vaultrotate.storage.execution_claim import (
 from vaultrotate.storage.rotation_lock import (
     rotation_execution_lock,
 )
+
+
+
+
+@contextmanager
+def restricted_execution(environment, task, operation):
+
+    journal = environment["journal"]
+
+    claims = ExecutionClaimStore(
+        journal,
+        environment["queue"]._repository,
+        environment["versions"],
+    )
+
+    with rotation_execution_lock(
+        environment["path"],
+        vault=environment["vault"],
+    ) as lease:
+
+        claims.initialize(lease)
+
+        # Independently exercise the actual stored
+        # account policy. No authorization mocks.
+
+        with journal._connection() as connection:
+
+            connection.execute("BEGIN")
+
+            with pytest.raises(
+                AccountAutomationDeniedError
+            ) as denied:
+
+                require_stored_account_allowed(
+                    connection,
+                    journal._require_key(),
+                    task.account_id,
+                    operation,
+                )
+
+            assert denied.value.decision.allowed is False
+
+            assert (
+                denied.value.decision.operation
+                == operation
+            )
+
+        assert claims.inspect() is None
+
+        # Capture the database after initialization,
+        # but before the attempted lifecycle operation.
+
+        with journal._connection() as connection:
+
+            before = tuple(connection.iterdump())
+
+        yield lease
+
+        with journal._connection() as connection:
+
+            after = tuple(connection.iterdump())
+
+        assert after == before
+
+        assert claims.inspect() is None
 
 
 RESTRICTED_URLS = (
@@ -180,15 +256,19 @@ def test_direct_staging_denied(
         url,
     )
 
-    with pytest.raises(
-        ProtectedRotationError,
-        match="Account automation is not authorized",
-    ):
+    with restricted_execution(
+        environment,
+        task,
+        AccountOperation.CHANGE_PASSWORD,
+    ) as lease:
 
-        environment["protected"].stage_replacement(
-            task.id,
-            REPLACEMENT,
-        )
+        with pytest.raises(
+            ProtectedRotationError,
+        ):
+
+            environment["protected"].stage_replacement(
+                task.id,
+                REPLACEMENT, lease=lease)
 
     assert environment["journal"].count() == 0
 
@@ -220,14 +300,18 @@ def test_replacement_release_denied(
         RotationState.GENERATED,
     )
 
-    with pytest.raises(
-        ProtectedRotationError,
-        match="Account automation is not authorized",
-    ):
+    with restricted_execution(
+        environment,
+        task,
+        AccountOperation.CHANGE_PASSWORD,
+    ) as lease:
 
-        environment["protected"].prepare_website_change(
-            task.id
-        )
+        with pytest.raises(
+            ProtectedRotationError,
+        ):
+
+            environment["protected"].prepare_website_change(
+                task.id, lease=lease)
 
     assert (
         environment["queue"].get(task.id).state
@@ -265,14 +349,18 @@ def test_change_confirmation_denied(
         RotationState.RECOVERY_REQUIRED,
     )
 
-    with pytest.raises(
-        ProtectedRotationError,
-        match="Account automation is not authorized",
-    ):
+    with restricted_execution(
+        environment,
+        task,
+        AccountOperation.CHANGE_PASSWORD,
+    ) as lease:
 
-        environment["protected"].confirm_website_changed(
-            task.id
-        )
+        with pytest.raises(
+            ProtectedRotationError,
+        ):
+
+            environment["protected"].confirm_website_changed(
+                task.id, lease=lease)
 
     assert (
         environment["queue"].get(task.id).state
@@ -313,14 +401,18 @@ def test_verification_confirmation_denied(
         state,
     )
 
-    with pytest.raises(
-        ProtectedRotationError,
-        match="Account automation is not authorized",
-    ):
+    with restricted_execution(
+        environment,
+        task,
+        AccountOperation.VERIFY_PASSWORD,
+    ) as lease:
 
-        environment["protected"].confirm_password_verified(
-            task.id
-        )
+        with pytest.raises(
+            ProtectedRotationError,
+        ):
+
+            environment["protected"].confirm_password_verified(
+                task.id, lease=lease)
 
     assert (
         environment["queue"].get(task.id).state
@@ -353,14 +445,18 @@ def test_automated_finalization_denied(
         RotationState.VERIFIED,
     )
 
-    with pytest.raises(
-        RotationCommitError,
-        match="Account automation is not authorized",
-    ):
+    with restricted_execution(
+        environment,
+        task,
+        AccountOperation.CHANGE_PASSWORD,
+    ) as lease:
 
-        environment["committer"].finalize(
-            task.id
-        )
+        with pytest.raises(
+            RotationCommitError,
+        ):
+
+            environment["committer"].finalize(
+                task.id, lease=lease)
 
     assert (
         environment["queue"].get(task.id).state
@@ -400,17 +496,21 @@ def test_direct_challenge_deferral_denied(
         url,
     )
 
-    with pytest.raises(
-        RotationDeferralError,
-        match="Account automation is not authorized",
-    ):
+    with restricted_execution(
+        environment,
+        task,
+        AccountOperation.HANDLE_CHALLENGE,
+    ) as lease:
 
-        environment["deferral"].defer(
-            task.id,
-            challenge,
-            ChallengeStage.LOGIN,
-            RotationMode.UNATTENDED,
-        )
+        with pytest.raises(
+            RotationDeferralError,
+        ):
+
+            environment["deferral"].defer(
+                task.id,
+                challenge,
+                ChallengeStage.LOGIN,
+                RotationMode.UNATTENDED, lease=lease)
 
     assert (
         environment["queue"].get(task.id)
@@ -588,9 +688,7 @@ def test_execution_claim_acquisition_denied(
     assert environment["queue"].get(task.id) == task
 
 
-def test_completed_task_remains_readable(
-    environment,
-):
+def test_completed_task_remains_readable(environment):
 
     credential, task = create_legacy_rotation(
         environment,
@@ -603,15 +701,26 @@ def test_completed_task_remains_readable(
         RotationState.COMPLETED,
     )
 
-    original = environment["queue"].get(
-        task.id
-    )
+    original = environment["queue"].get(task.id)
 
-    result = environment["committer"].finalize(
-        task.id
-    )
+    assert original is not None
 
-    assert result == original
+    assert original.state == RotationState.COMPLETED
+
+    with restricted_execution(
+        environment,
+        task,
+        AccountOperation.CHANGE_PASSWORD,
+    ) as lease:
+
+        with pytest.raises(RotationCommitError):
+
+            environment["committer"].finalize(
+                task.id,
+                lease=lease,
+            )
+
+    assert environment["queue"].get(task.id) == original
 
     assert_password_preserved(
         environment,
@@ -628,14 +737,19 @@ def test_policy_error_excludes_passwords(
         "https://chase.com",
     )
 
-    with pytest.raises(
-        ProtectedRotationError
-    ) as error:
+    with restricted_execution(
+        environment,
+        task,
+        AccountOperation.CHANGE_PASSWORD,
+    ) as lease:
 
-        environment["protected"].stage_replacement(
-            task.id,
-            REPLACEMENT,
-        )
+        with pytest.raises(
+            ProtectedRotationError
+        ) as error:
+
+            environment["protected"].stage_replacement(
+                task.id,
+                REPLACEMENT, lease=lease)
 
     assert PASSWORD not in str(error.value)
 
