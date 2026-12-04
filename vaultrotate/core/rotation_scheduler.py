@@ -1,3 +1,15 @@
+from vaultrotate.storage.execution_admission import (
+    ExecutionAdmissionController,
+)
+
+from vaultrotate.storage.execution_identity import (
+    ExecutionIdentityController,
+)
+
+from vaultrotate.storage.rotation_version import (
+    RotationVersionStore,
+)
+
 from vaultrotate.storage.execution_account_guard import (
     require_execution_account_allowed,
 )
@@ -105,6 +117,27 @@ class RotationScheduler:
         self._deferral = deferral_controller
         self._reconciler = reconciler
         self._adapter = adapter
+
+        repository = queue._repository
+        journal = repository._journal
+
+        self._versions = RotationVersionStore(
+            journal,
+            repository,
+        )
+
+        self._admission = ExecutionAdmissionController(
+            journal,
+            repository,
+            self._versions,
+        )
+
+        self._identity = ExecutionIdentityController(
+            journal,
+            repository,
+            self._versions,
+        )
+
 
         self._run_lock = Lock()
 
@@ -240,6 +273,8 @@ class RotationScheduler:
                         SchedulerStatus.RECOVERY_REQUIRED
                     )
 
+                self._admission.require_idle(lease)
+
                 task = self._queue.next_pending()
 
                 if task is None:
@@ -268,7 +303,37 @@ class RotationScheduler:
                     AccountOperation.AUTHENTICATE,
                 )
 
+                self._versions.bind(task.id)
+
+                claim = self._admission.admit(
+                    lease,
+                    task.id,
+                )
+
+                if (
+                    self._admission.require_authentication_owner(
+                        lease,
+                        task.id,
+                    )
+                    != claim
+                ):
+                    raise SchedulerError(
+                        "Authentication ownership mismatch."
+                    )
+
                 result = self._adapter(task)
+
+                if (
+                    self._admission.require_authentication_owner(
+                        lease,
+                        task.id,
+                    )
+                    != claim
+                ):
+                    raise SchedulerError(
+                        "Authentication ownership changed."
+                    )
+
 
                 if not isinstance(
                     result,
@@ -401,6 +466,11 @@ class RotationScheduler:
 
                 deferred += 1
 
+                self._admission.require_idle(
+                    lease
+                )
+
+
                 add_event(
                     task,
                     SchedulerEventType.DEFERRED,
@@ -420,6 +490,12 @@ class RotationScheduler:
                     return report(
                         SchedulerStatus.USER_INTERVENTION
                     )
+
+
+                if attempted < max_accounts:
+
+                    self._identity.renew(lease)
+
 
             return report(
                 SchedulerStatus.LIMIT_REACHED

@@ -1,3 +1,7 @@
+from vaultrotate.storage.execution_admission import (
+    ExecutionAdmissionController,
+)
+
 from vaultrotate.storage.execution_account_guard import (
     require_execution_account_allowed,
 )
@@ -135,6 +139,13 @@ class ProtectedRotationExecutor:
 
         self._queue = queue
         self._versions = versions
+
+        self._admission = ExecutionAdmissionController(
+            versions._journal,
+            versions._repository,
+            versions,
+        )
+
         self._protected = protected_rotation
         self._committer = committer
 
@@ -279,6 +290,13 @@ class ProtectedRotationExecutor:
                     ExecutionStatus.SAFETY_STOP
                 )
 
+            claim = (
+                self._admission.require_generation_owner(
+                    lease,
+                    task_id,
+                )
+            )
+
             stage = ExecutionStage.GENERATION
 
             require_execution_account_allowed(
@@ -289,6 +307,18 @@ class ProtectedRotationExecutor:
             )
 
             replacement = self._password_factory()
+
+            if (
+                self._admission.require_generation_owner(
+                    lease,
+                    task_id,
+                )
+                != claim
+            ):
+                raise RotationExecutorError(
+                    "Generation ownership changed."
+                )
+
 
             if (
                 not isinstance(replacement, str)
@@ -357,6 +387,17 @@ class ProtectedRotationExecutor:
                 AccountOperation.CHANGE_PASSWORD,
             )
 
+            if (
+                self._admission.require_submission_owner(
+                    lease,
+                    task_id,
+                )
+                != claim
+            ):
+                raise RotationExecutorError(
+                    "Submission ownership mismatch."
+                )
+
             result = self._change_adapter(
                 task,
                 replacement,
@@ -403,6 +444,17 @@ class ProtectedRotationExecutor:
                 task_id,
                 AccountOperation.VERIFY_PASSWORD,
             )
+
+            if (
+                self._admission.require_verification_owner(
+                    lease,
+                    task_id,
+                )
+                != claim
+            ):
+                raise RotationExecutorError(
+                    "Verification ownership mismatch."
+                )
 
             verified = self._verification_adapter(
                 task,
@@ -453,6 +505,8 @@ class ProtectedRotationExecutor:
                 return report(
                     ExecutionStatus.RECOVERY_REQUIRED
                 )
+
+            self._admission.require_idle(lease)
 
             stage = ExecutionStage.COMPLETE
 
