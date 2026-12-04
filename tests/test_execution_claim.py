@@ -1,3 +1,7 @@
+from vaultrotate.core.rotation import RotationState
+from vaultrotate.core.rotation_deferral import RotationDeferralError
+from vaultrotate.storage.claim_resolution_history import read_resolution
+
 import secrets
 import sqlite3
 
@@ -600,12 +604,28 @@ def test_completed_claim_can_be_resolved(
 
         protected.confirm_password_verified(task.id, lease=lease)
 
-        environment["committer"].finalize(task.id)
+        environment["committer"].finalize(task.id, lease=lease)
 
-        assert claims.resolve(
-            lease,
-            task.id,
-        ) == original
+        with pytest.raises(ExecutionClaimError):
+
+            claims.resolve(
+                lease,
+                task.id,
+            )
+
+        with environment["journal"]._connection() as connection:
+
+            connection.execute("BEGIN")
+
+            record = read_resolution(
+                connection,
+                environment["journal"]._require_key(),
+                original.execution_id,
+            )
+
+        assert record is not None
+        assert record.task_id == task.id
+        assert record.account_id == task.account_id
 
         assert claims.inspect() is None
 
@@ -628,12 +648,29 @@ def test_deferred_claim_can_be_resolved(
             ChallengeType.TOTP,
             ChallengeStage.LOGIN,
             RotationMode.UNATTENDED,
+            lease=lease,
         )
 
-        assert claims.resolve(
-            lease,
-            task.id,
-        ) == original
+        with pytest.raises(ExecutionClaimError):
+
+            claims.resolve(
+                lease,
+                task.id,
+            )
+
+        with environment["journal"]._connection() as connection:
+
+            connection.execute("BEGIN")
+
+            record = read_resolution(
+                connection,
+                environment["journal"]._require_key(),
+                original.execution_id,
+            )
+
+        assert record is not None
+        assert record.task_id == task.id
+        assert record.account_id == task.account_id
 
         assert claims.inspect() is None
 
@@ -714,13 +751,6 @@ def test_claim_resolution_rollback(
             lease,
         )
 
-        environment["deferral"].defer(
-            task.id,
-            ChallengeType.TOTP,
-            ChallengeStage.LOGIN,
-            RotationMode.UNATTENDED,
-        )
-
         with sqlite3.connect(
             environment["path"]
         ) as connection:
@@ -738,14 +768,36 @@ def test_claim_resolution_rollback(
                 """
             )
 
-        with pytest.raises(sqlite3.DatabaseError):
+        with environment["journal"]._connection() as connection:
 
-            claims.resolve(
-                lease,
+            before = tuple(connection.iterdump())
+
+        with pytest.raises(RotationDeferralError):
+
+            environment["deferral"].defer(
                 task.id,
+                ChallengeType.TOTP,
+                ChallengeStage.LOGIN,
+                RotationMode.UNATTENDED,
+                lease=lease,
             )
 
+        with environment["journal"]._connection() as connection:
+
+            after = tuple(connection.iterdump())
+
+        assert before == after
+
         assert claims.inspect() == original
+
+        assert environment["interventions"].count() == 0
+
+        assert environment["journal"].count() == 0
+
+        assert (
+            environment["queue"].get(task.id).state
+            == RotationState.PENDING
+        )
 
 
 def test_claim_survives_vault_reopen(
@@ -768,3 +820,62 @@ def test_claim_survives_vault_reopen(
     assert vault.unlock(MASTER)
 
     assert claims.inspect() == original
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        RotationState.COMPLETED,
+        RotationState.DEFERRED,
+    ],
+)
+def test_legacy_resolution_cannot_delete_claim(
+    environment,
+    claims,
+    state,
+):
+
+    with acquire_lock(environment) as lease:
+
+        task, original = create_claim(
+            environment,
+            claims,
+            lease,
+        )
+
+        with sqlite3.connect(
+            environment["path"]
+        ) as connection:
+
+            connection.execute(
+                """
+                UPDATE rotation_tasks
+                SET state = ?
+                WHERE id = ?
+                """,
+                (state.value, task.id),
+            )
+
+        with environment["journal"]._connection() as connection:
+
+            before = tuple(connection.iterdump())
+
+        with pytest.raises(
+            ExecutionClaimError,
+            match=(
+                "Independent execution claim "
+                "resolution is disabled"
+            ),
+        ):
+
+            claims.resolve(
+                lease,
+                task.id,
+            )
+
+        with environment["journal"]._connection() as connection:
+
+            after = tuple(connection.iterdump())
+
+        assert after == before
+
+        assert claims.inspect() == original

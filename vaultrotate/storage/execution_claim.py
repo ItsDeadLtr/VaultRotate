@@ -611,54 +611,11 @@ class ExecutionClaimStore:
 
         validate_identifier(task_id)
 
-        with self._transaction(lease) as connection:
+        self._require_owner(lease)
 
-            task = self._require_task(
-                connection,
-                task_id,
-            )
-
-            claim = self.require_current(
-                connection,
-                lease,
-                task.id,
-                task.account_id,
-            )
-
-            if task.state not in {
-                RotationState.COMPLETED,
-                RotationState.DEFERRED,
-            }:
-
-                raise ExecutionClaimError(
-                    "Execution claim cannot be safely resolved."
-                )
-
-            recovery = connection.execute(
-                """
-                SELECT 1 FROM recovery_journal
-                WHERE task_id = ? OR account_id = ?
-                """,
-                (task.id, task.account_id),
-            ).fetchone()
-
-            if recovery is not None:
-
-                raise ExecutionClaimError(
-                    "Unresolved recovery information exists."
-                )
-
-            result = connection.execute(
-                """
-                DELETE FROM execution_claims
-                WHERE id = 1
-                """
-            )
-
-            if result.rowcount != 1:
-
-                raise ExecutionClaimError(
-                    "Execution claim resolution failed."
-                )
-
-        return claim
+        raise ExecutionClaimError(
+            "Independent execution claim resolution "
+            "is disabled. Use atomic lifecycle "
+            "completion, atomic deferral, or "
+            "authenticated manual reconciliation."
+        )

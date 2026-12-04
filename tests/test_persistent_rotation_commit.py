@@ -1,3 +1,5 @@
+from owned_rotation_helpers import owned_rotation
+
 
 from vaultrotate.core.protected_rotation import ProtectedRotation
 from vaultrotate.storage.rotation_version import RotationVersionStore
@@ -79,7 +81,12 @@ def environment(tmp_path):
 
     committer = PersistentRotationCommitter(journal, repository, RotationVersionStore(journal, repository))
 
-    yield (
+    with owned_rotation(
+        lifecycle,
+        task.id,
+    ) as (lease, claim, claims):
+
+        yield (
         vault,
         path,
         store,
@@ -89,30 +96,46 @@ def environment(tmp_path):
         queue,
         task,
         lifecycle,
-        committer,
-    )
+            committer,
+            lease,
+            claim,
+            claims,
+        )
 
     vault.lock()
 
 
 def verify(environment):
+
     task = environment[7]
     lifecycle = environment[8]
+    lease = environment[10]
 
     lifecycle.stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=lease,
     )
 
-    lifecycle.prepare_website_change(task.id)
-    lifecycle.confirm_website_changed(task.id)
+    lifecycle.prepare_website_change(
+        task.id,
+        lease=lease,
+    )
+
+    lifecycle.confirm_website_changed(
+        task.id,
+        lease=lease,
+    )
 
     return lifecycle.confirm_password_verified(
-        task.id
+        task.id,
+        lease=lease,
     )
 
 
 def assert_rolled_back(environment):
+
+    assert environment[12].inspect() == environment[11]
     store = environment[2]
     credential = environment[3]
     journal = environment[4]
@@ -146,7 +169,7 @@ def test_finalize(environment):
 
     task = verify(environment)
 
-    result = committer.finalize(task.id)
+    result = committer.finalize(task.id, lease=environment[10])
 
     assert result.state == RotationState.COMPLETED
 
@@ -158,7 +181,7 @@ def test_password_updated(environment):
 
     task = verify(environment)
 
-    committer.finalize(task.id)
+    committer.finalize(task.id, lease=environment[10])
 
     updated = store.get(str(credential.id))
 
@@ -174,7 +197,7 @@ def test_recovery_removed(environment):
 
     task = verify(environment)
 
-    committer.finalize(task.id)
+    committer.finalize(task.id, lease=environment[10])
 
     assert journal.count() == 0
 
@@ -185,7 +208,7 @@ def test_completed_state_persisted(environment):
 
     task = verify(environment)
 
-    committer.finalize(task.id)
+    committer.finalize(task.id, lease=environment[10])
 
     assert (
         repository.get(task.id).state
@@ -200,7 +223,7 @@ def test_metadata_preserved(environment):
 
     task = verify(environment)
 
-    committer.finalize(task.id)
+    committer.finalize(task.id, lease=environment[10])
 
     updated = store.get(str(credential.id))
 
@@ -217,14 +240,14 @@ def test_pending_task_rejected(environment):
     committer = environment[9]
 
     with pytest.raises(RotationCommitError):
-        committer.finalize(task.id)
+        committer.finalize(task.id, lease=environment[10])
 
 
 def test_missing_task_rejected(environment):
     committer = environment[9]
 
     with pytest.raises(RotationCommitError):
-        committer.finalize("missing-task")
+        committer.finalize("missing-task", lease=environment[10])
 
 
 def test_locked_vault_rejected(environment):
@@ -235,8 +258,8 @@ def test_locked_vault_rejected(environment):
 
     vault.lock()
 
-    with pytest.raises(RecoveryJournalError):
-        committer.finalize(task.id)
+    with pytest.raises(RotationCommitError):
+        committer.finalize(task.id, lease=environment[10])
 
 
 def test_missing_recovery_rejected(environment):
@@ -251,7 +274,7 @@ def test_missing_recovery_rejected(environment):
         )
 
     with pytest.raises(RotationCommitError):
-        committer.finalize(task.id)
+        committer.finalize(task.id, lease=environment[10])
 
 
 @pytest.mark.parametrize(
@@ -286,8 +309,8 @@ def test_transaction_failure(
             """
         )
 
-    with pytest.raises(sqlite3.DatabaseError):
-        committer.finalize(task.id)
+    with pytest.raises(RotationCommitError):
+        committer.finalize(task.id, lease=environment[10])
 
     assert_rolled_back(environment)
 
@@ -312,8 +335,8 @@ def test_retry_after_failure(environment):
             """
         )
 
-    with pytest.raises(sqlite3.DatabaseError):
-        committer.finalize(task.id)
+    with pytest.raises(RotationCommitError):
+        committer.finalize(task.id, lease=environment[10])
 
     assert_rolled_back(environment)
 
@@ -322,20 +345,48 @@ def test_retry_after_failure(environment):
             "DROP TRIGGER block_completion"
         )
 
-    result = committer.finalize(task.id)
+    result = committer.finalize(task.id, lease=environment[10])
 
     assert result.state == RotationState.COMPLETED
 
 
 def test_idempotent_finalization(environment):
+
     committer = environment[9]
+    lease = environment[10]
+    claims = environment[12]
 
     task = verify(environment)
 
-    first = committer.finalize(task.id)
-    second = committer.finalize(task.id)
+    first = committer.finalize(
+        task.id,
+        lease=lease,
+    )
 
-    assert first == second
+    assert first.state == RotationState.COMPLETED
+
+    assert claims.inspect() is None
+
+    with environment[4]._connection() as connection:
+
+        before = tuple(connection.iterdump())
+
+    with pytest.raises(RotationCommitError):
+
+        committer.finalize(
+            task.id,
+            lease=lease,
+        )
+
+    with environment[4]._connection() as connection:
+
+        after = tuple(connection.iterdump())
+
+    assert before == after
+
+    assert environment[6].get(task.id) == first
+
+    assert environment[4].count() == 0
 
 
 def test_completed_state_survives_restart(environment):
@@ -346,7 +397,7 @@ def test_completed_state_survives_restart(environment):
 
     task = verify(environment)
 
-    committer.finalize(task.id)
+    committer.finalize(task.id, lease=environment[10])
 
     vault.lock()
 
@@ -382,7 +433,7 @@ def test_password_not_plaintext(environment):
 
     task = verify(environment)
 
-    committer.finalize(task.id)
+    committer.finalize(task.id, lease=environment[10])
 
     assert REPLACEMENT.encode() not in path.read_bytes()
 
@@ -393,7 +444,7 @@ def test_queue_statistics(environment):
 
     task = verify(environment)
 
-    committer.finalize(task.id)
+    committer.finalize(task.id, lease=environment[10])
 
     stats = queue.statistics()
 
@@ -420,7 +471,7 @@ def test_missing_credential_preserves_recovery(
         )
 
     with pytest.raises(RotationCommitError):
-        committer.finalize(task.id)
+        committer.finalize(task.id, lease=environment[10])
 
     assert journal.count() == 1
 

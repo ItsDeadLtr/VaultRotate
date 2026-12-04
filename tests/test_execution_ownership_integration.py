@@ -1,3 +1,5 @@
+from vaultrotate.storage.execution_claim import ExecutionClaimStore
+
 from test_batch_rotation import (
     environment,
     add_account,
@@ -44,7 +46,7 @@ def test_session_invalidated_during_authentication(environment):
         change=change,
     ).run()
 
-    assert report.status == BatchStatus.CANCELLED
+    assert report.status == BatchStatus.SAFETY_STOP
 
     assert changes == []
 
@@ -149,7 +151,15 @@ def test_new_batch_can_run_after_safe_invalidation(environment):
 
     vault = environment["vault"]
 
-    def authenticate(task):
+    claims = ExecutionClaimStore(
+        environment["journal"],
+        environment["queue"]._repository,
+        environment["versions"],
+    )
+
+    visited = []
+
+    def authenticate(current):
 
         vault.lock()
 
@@ -162,12 +172,48 @@ def test_new_batch_can_run_after_safe_invalidation(environment):
         authentication=authenticate,
     ).run()
 
-    assert first.status == BatchStatus.CANCELLED
+    assert first.status == BatchStatus.SAFETY_STOP
 
-    second = make_batch(environment).run()
+    original = claims.inspect()
 
-    assert second.completed == 1
+    assert original is not None
+    assert original.task_id == task.id
 
-    assert environment["queue"].get(
-        task.id
-    ).state == RotationState.COMPLETED
+    def second_authentication(current):
+
+        visited.append(current.id)
+
+        return AdapterResult.authenticated()
+
+    second = make_batch(
+        environment,
+        authentication=second_authentication,
+    ).run()
+
+    assert second.attempted == 0
+    assert second.completed == 0
+
+    assert second.status in {
+        BatchStatus.SAFETY_STOP,
+        BatchStatus.RECOVERY_REQUIRED,
+    }
+
+    assert visited == []
+
+    assert claims.inspect() == original
+
+    assert environment["journal"].count() == 0
+
+    assert (
+        environment["queue"].get(task.id).state
+        == RotationState.PENDING
+    )
+
+    credential = environment["store"].get(
+        task.account_id
+    )
+
+    assert (
+        credential.password.get_secret_value()
+        == ORIGINAL
+    )
