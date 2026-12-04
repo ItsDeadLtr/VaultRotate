@@ -60,6 +60,7 @@ LEGACY_SIMULATION_MODULES = frozenset({
     "test_execution_ownership_integration.py",
     "test_rotation_lock_integration.py",
     "test_rotation_session.py",
+    "test_batch_claim_integration.py",
 })
 
 
