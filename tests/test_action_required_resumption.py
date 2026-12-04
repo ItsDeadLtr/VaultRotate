@@ -1,3 +1,5 @@
+from owned_rotation_helpers import defer_owned
+
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -105,7 +107,9 @@ def environment(tmp_path):
         interventions,
     )
 
-    intervention = deferral.defer(
+    intervention = defer_owned(
+        deferral,
+        service._resumption._versions,
         task.id,
         ChallengeType.CAPTCHA,
         ChallengeStage.LOGIN,

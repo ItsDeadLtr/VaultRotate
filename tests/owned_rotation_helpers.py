@@ -8,7 +8,6 @@ from vaultrotate.storage.rotation_lock import (
     rotation_execution_lock,
 )
 
-
 @contextmanager
 def owned_rotation(
     protected,
@@ -46,3 +45,40 @@ def owned_rotation(
         )
 
         yield lease, claim, claims
+
+def defer_owned(
+    controller,
+    versions,
+    task_id,
+    challenge,
+    stage,
+    mode,
+):
+
+    from vaultrotate.core.protected_rotation import (
+        ProtectedRotation,
+    )
+
+    protected = ProtectedRotation(
+        controller._journal,
+        controller._repository,
+        versions,
+    )
+
+    with owned_rotation(
+        protected,
+        task_id,
+        bind=True,
+    ) as (lease, claim, claims):
+
+        intervention = controller.defer(
+            task_id,
+            challenge,
+            stage,
+            mode,
+            lease=lease,
+        )
+
+        assert claims.inspect() is None
+
+        return intervention

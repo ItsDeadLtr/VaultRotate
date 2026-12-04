@@ -1,3 +1,8 @@
+from owned_rotation_helpers import (
+    owned_rotation,
+    defer_owned,
+)
+
 
 from vaultrotate.core.protected_rotation import ProtectedRotation
 from vaultrotate.storage.rotation_version import RotationVersionStore
@@ -116,15 +121,50 @@ def defer(
     challenge=ChallengeType.TOTP,
     stage=ChallengeStage.LOGIN,
     mode=RotationMode.UNATTENDED,
+    *,
+    lease=None,
 ):
 
     task = environment[7]
 
-    return environment[9].defer(
+    if lease is not None:
+
+        return environment[9].defer(
+            task.id,
+            challenge,
+            stage,
+            mode,
+            lease=lease,
+        )
+
+    versions = RotationVersionStore(
+        environment[4],
+        environment[5],
+    )
+
+    versions.initialize()
+
+    return defer_owned(
+        environment[9],
+        versions,
         task.id,
         challenge,
         stage,
         mode,
+    )
+
+
+def ownership(environment):
+
+    protected = build_protected_lifecycle(
+        environment[4],
+        environment[5],
+        environment[7],
+    )
+
+    return owned_rotation(
+        protected,
+        environment[7].id,
     )
 
 
@@ -303,31 +343,40 @@ def test_pre_change_deferral(environment):
 
 def test_duplicate_deferral_rejected(environment):
 
-    defer(environment)
+    with ownership(environment) as (lease, claim, claims):
 
-    with pytest.raises(RotationDeferralError):
+        defer(environment, lease=lease)
 
-        defer(environment)
+        assert claims.inspect() is None
 
-    assert environment[8].count() == 1
+        with pytest.raises(RotationDeferralError):
+
+            defer(environment, lease=lease)
+
+        assert environment[8].count() == 1
 
 
 def test_recovery_record_blocks_deferral(environment):
 
     task = environment[7]
 
-    environment[4].stage(
-        task.id,
-        task.account_id,
-        "Dummy-Replacement-Password!2026",
-    )
+    with ownership(environment) as (lease, claim, claims):
 
-    with pytest.raises(RotationDeferralError):
+        environment[4].stage(
+            task.id,
+            task.account_id,
+            "Dummy-Replacement-Password!2026",
+        )
 
-        defer(environment)
+        with pytest.raises(RotationDeferralError):
 
-    assert environment[4].count() == 1
-    assert environment[8].count() == 0
+            defer(environment, lease=lease)
+
+        assert environment[4].count() == 1
+
+        assert environment[8].count() == 0
+
+        assert claims.inspect() == claim
 
 
 def test_generated_rotation_not_deferred(environment):
@@ -340,43 +389,73 @@ def test_generated_rotation_not_deferred(environment):
         task,
     )
 
-    lifecycle.stage_replacement(
+    with owned_rotation(
+        lifecycle,
         task.id,
-        "Dummy-Replacement-Password!2026",
-    )
+    ) as (lease, claim, claims):
 
-    assert environment[4].count() == 1
+        lifecycle.stage_replacement(
+            task.id,
+            "Dummy-Replacement-Password!2026",
+            lease=lease,
+        )
 
-    with pytest.raises(RotationDeferralError):
+        assert environment[4].count() == 1
 
-        defer(environment)
+        with pytest.raises(RotationDeferralError):
+
+            defer(environment, lease=lease)
+
+        assert environment[4].count() == 1
+
+        assert claims.inspect() == claim
 
 
 def test_missing_credential_blocks_deferral(environment):
 
     task = environment[7]
 
-    with sqlite3.connect(
-        environment[1]
-    ) as connection:
+    with ownership(environment) as (lease, claim, claims):
 
-        connection.execute(
-            "DELETE FROM credentials WHERE id = ?",
-            (task.account_id,),
+        with sqlite3.connect(
+            environment[1]
+        ) as connection:
+
+            connection.execute(
+                "DELETE FROM credentials WHERE id = ?",
+                (task.account_id,),
+            )
+
+        with pytest.raises(RotationDeferralError):
+
+            defer(environment, lease=lease)
+
+        assert environment[8].count() == 0
+
+        assert environment[6].get(task.id).state == (
+            RotationState.PENDING
         )
-
-    with pytest.raises(RotationDeferralError):
-
-        defer(environment)
 
 
 def test_locked_vault_blocks_deferral(environment):
 
-    environment[0].lock()
+    with ownership(environment) as (lease, claim, claims):
 
-    with pytest.raises(RecoveryJournalError):
+        environment[0].lock()
 
-        defer(environment)
+        with pytest.raises(RotationDeferralError):
+
+            defer(environment, lease=lease)
+
+    assert environment[0].unlock(MASTER)
+
+    assert environment[8].count() == 0
+
+    assert claims.inspect() == claim
+
+    assert environment[6].get(
+        environment[7].id
+    ).state == RotationState.PENDING
 
 
 def test_deferred_credential_protected(environment):
@@ -407,33 +486,39 @@ def test_atomic_deferral_rolls_back(environment):
 
     task = environment[7]
 
-    with sqlite3.connect(
-        environment[1]
-    ) as connection:
+    with ownership(environment) as (lease, claim, claims):
 
-        connection.execute(
-            """
-            CREATE TRIGGER block_deferral
-            BEFORE UPDATE ON rotation_tasks
-            BEGIN
-                SELECT RAISE(
-                    ABORT,
-                    'Simulated deferral failure'
-                );
-            END
-            """
+        with sqlite3.connect(
+            environment[1]
+        ) as connection:
+
+            connection.execute(
+                """
+                CREATE TRIGGER block_deferral
+                BEFORE UPDATE ON rotation_tasks
+                BEGIN
+                    SELECT RAISE(
+                        ABORT,
+                        'Simulated deferral failure'
+                    );
+                END
+                """
+            )
+
+        with pytest.raises(RotationDeferralError):
+
+            defer(environment, lease=lease)
+
+        assert environment[8].count() == 0
+
+        assert (
+            environment[6].get(task.id).state
+            == RotationState.PENDING
         )
 
-    with pytest.raises(sqlite3.DatabaseError):
+        assert claims.inspect() == claim
 
-        defer(environment)
-
-    assert environment[8].count() == 0
-
-    assert (
-        environment[6].get(task.id).state
-        == RotationState.PENDING
-    )
+        assert environment[4].count() == 0
 
 
 def test_deferral_survives_restart(environment):

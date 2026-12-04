@@ -1,3 +1,5 @@
+from owned_rotation_helpers import defer_owned
+
 import sqlite3
 
 import pytest
@@ -117,7 +119,9 @@ def environment(tmp_path):
 
     versions.bind(task.id)
 
-    intervention = deferral.defer(
+    intervention = defer_owned(
+        deferral,
+        versions,
         task.id,
         ChallengeType.TOTP,
         ChallengeStage.LOGIN,
@@ -427,7 +431,9 @@ def test_account_can_be_deferred_again(environment):
 
     task = resume(environment)
 
-    second = environment["deferral"].defer(
+    second = defer_owned(
+        environment["deferral"],
+        environment["versions"],
         task.id,
         ChallengeType.SMS,
         ChallengeStage.LOGIN,
