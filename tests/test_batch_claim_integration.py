@@ -115,3 +115,149 @@ def test_callbacks_require_persistent_claim(
         environment["queue"].get(task.id).state
         == RotationState.COMPLETED
     )
+
+def test_distinct_execution_identity_per_task(
+    environment,
+    claims,
+):
+
+    tasks = [
+        add_account(
+            environment,
+            f"identity-simulation-{index}",
+        )
+        for index in range(3)
+    ]
+
+    observed = {}
+
+    def authenticate(task):
+
+        claim = claims.inspect()
+
+        assert claim is not None
+        assert claim.task_id == task.id
+        assert claim.account_id == task.account_id
+
+        observed[task.id] = claim.execution_id
+
+        return AdapterResult.authenticated()
+
+    report = make_batch(
+        environment,
+        authentication=authenticate,
+    ).run()
+
+    assert report.status == BatchStatus.COMPLETED
+
+    assert report.completed == 3
+
+    assert len(observed) == 3
+
+    assert len(set(observed.values())) == 3
+
+    assert claims.inspect() is None
+
+    for task in tasks:
+
+        assert (
+            environment["queue"].get(task.id).state
+            == RotationState.COMPLETED
+        )
+
+
+def test_interrupted_execution_blocks_next_batch(
+    environment,
+    claims,
+):
+
+    first = add_account(
+        environment,
+        "interrupted-simulation",
+        risk=100,
+    )
+
+    second = add_account(
+        environment,
+        "untouched-simulation",
+        risk=80,
+    )
+
+    visited = []
+
+    def authenticate(task):
+
+        visited.append(task.id)
+
+        return AdapterResult.authenticated()
+
+    batch = make_batch(
+        environment,
+        authentication=authenticate,
+        change=lambda task, password: (
+            ChangeOutcome.UNCERTAIN
+        ),
+    )
+
+    first_report = batch.run()
+
+    assert (
+        first_report.status
+        == BatchStatus.RECOVERY_REQUIRED
+    )
+
+    original_claim = claims.inspect()
+
+    assert original_claim is not None
+    assert original_claim.task_id == first.id
+
+    assert environment["journal"].count() == 1
+
+    second_report = batch.run()
+
+    assert second_report.attempted == 0
+
+    assert second_report.status in {
+        BatchStatus.RECOVERY_REQUIRED,
+        BatchStatus.SAFETY_STOP,
+    }
+
+    assert claims.inspect() == original_claim
+
+    assert visited == [first.id]
+
+    assert (
+        environment["queue"].get(second.id).state
+        == RotationState.PENDING
+    )
+
+def test_authentication_error_preserves_claim(
+    environment,
+    claims,
+):
+
+    task = add_account(
+        environment,
+        "authentication-error-simulation",
+    )
+
+    report = make_batch(
+        environment,
+        authentication=lambda task: (
+            AdapterResult.error()
+        ),
+    ).run()
+
+    assert report.status == BatchStatus.SAFETY_STOP
+
+    claim = claims.inspect()
+
+    assert claim is not None
+    assert claim.task_id == task.id
+
+    assert environment["journal"].count() == 0
+
+    assert (
+        environment["queue"].get(task.id).state
+        == RotationState.PENDING
+    )
