@@ -1,3 +1,11 @@
+from vaultrotate.storage.execution_admission import (
+    ExecutionAdmissionController,
+)
+
+from vaultrotate.storage.execution_identity import (
+    ExecutionIdentityController,
+)
+
 from vaultrotate.storage.execution_account_guard import (
     require_execution_account_allowed,
 )
@@ -106,6 +114,19 @@ class BatchRotationEngine:
         self._executor = executor
         self._versions = versions
         self._queue = scheduler._queue
+
+        self._admission = ExecutionAdmissionController(
+            versions._journal,
+            versions._repository,
+            versions,
+        )
+
+        self._identity = ExecutionIdentityController(
+            versions._journal,
+            versions._repository,
+            versions,
+        )
+
 
         self._run_lock = Lock()
 
@@ -225,6 +246,8 @@ class BatchRotationEngine:
                         BatchStatus.RECOVERY_REQUIRED
                     )
 
+                self._admission.require_idle(lease)
+
                 task = self._queue.next_pending()
 
                 if task is None:
@@ -308,6 +331,12 @@ class BatchRotationEngine:
 
                         completed += 1
 
+                        self._admission.require_idle(
+                            lease
+                        )
+
+                        self._identity.renew(lease)
+
                         continue
 
                     if executed.requires_recovery:
@@ -339,6 +368,12 @@ class BatchRotationEngine:
                         return report(
                             BatchStatus.SAFETY_STOP
                         )
+
+                    self._admission.require_idle(
+                        lease
+                    )
+
+                    self._identity.renew(lease)
 
                     continue
 
