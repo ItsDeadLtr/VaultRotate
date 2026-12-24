@@ -222,7 +222,8 @@ def test_complete_protected_rotation(owned_environment):
     task = verify(environment)
 
     result = environment[9].finalize(
-        task.id
+        task.id,
+        lease=environment[10],
     )
 
     assert result.state == RotationState.COMPLETED
@@ -376,7 +377,7 @@ def test_stale_version_blocks_finalization(owned_environment):
 
     with pytest.raises(RotationCommitError, match="Credential version validation failed"):
 
-        environment[9].finalize(task.id)
+        environment[9].finalize(task.id, lease=environment[10])
 
     assert environment[4].count() == 1
 
@@ -403,7 +404,7 @@ def test_missing_binding_blocks_finalization(owned_environment):
 
     with pytest.raises(RotationCommitError, match="Credential version validation failed"):
 
-        environment[9].finalize(task.id)
+        environment[9].finalize(task.id, lease=environment[10])
 
     assert environment[4].count() == 1
 
@@ -599,14 +600,45 @@ def test_original_preserved_before_commit(owned_environment):
 
 
 def test_finalization_is_idempotent(owned_environment):
+
     environment = owned_environment
 
     task = verify(environment)
 
-    first = environment[9].finalize(task.id)
-    second = environment[9].finalize(task.id)
+    lease = environment[10]
+    claims = environment[11]
 
-    assert first == second
+    first = environment[9].finalize(
+        task.id,
+        lease=lease,
+    )
+
+    assert first.state == RotationState.COMPLETED
+
+    assert claims.inspect() is None
+
+    with environment[4]._connection() as connection:
+
+        before = tuple(connection.iterdump())
+
+    with pytest.raises(RotationCommitError):
+
+        environment[9].finalize(
+            task.id,
+            lease=lease,
+        )
+
+    with environment[4]._connection() as connection:
+
+        after = tuple(connection.iterdump())
+
+    assert before == after
+
+    assert environment[5].get(task.id) == first
+
+    assert environment[4].count() == 0
+
+    assert claims.inspect() is None
 
 # Protected rotation executor tests
 
@@ -665,13 +697,15 @@ def make_executor(
     )
 
 
-def test_executor_complete_rotation(environment):
+def test_executor_complete_rotation(owned_environment):
+
+    environment = owned_environment
 
     executor = make_executor(environment)
 
     task = environment[6]
 
-    report = executor.execute(task.id)
+    report = executor.execute(task.id, _lease=environment[10])
 
     assert report.completed
 
@@ -735,15 +769,16 @@ def test_executor_missing_task(environment):
     )
 
 
-def test_executor_stale_version(environment):
+def test_executor_stale_version(owned_environment):
+
+    environment = owned_environment
 
     executor = make_executor(environment)
 
     modify_ciphertext(environment)
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert (
         report.status
@@ -762,9 +797,11 @@ def test_executor_stale_version(environment):
     ],
 )
 def test_executor_uncertain_change_preserved(
-    environment,
+    owned_environment,
     outcome,
 ):
+
+    environment = owned_environment
 
     executor = make_executor(
         environment,
@@ -773,7 +810,7 @@ def test_executor_uncertain_change_preserved(
 
     task = environment[6]
 
-    report = executor.execute(task.id)
+    report = executor.execute(task.id, _lease=environment[10])
 
     assert report.requires_recovery
 
@@ -796,7 +833,9 @@ def test_executor_uncertain_change_preserved(
     )
 
 
-def test_executor_verification_failure(environment):
+def test_executor_verification_failure(owned_environment):
+
+    environment = owned_environment
 
     executor = make_executor(
         environment,
@@ -807,7 +846,7 @@ def test_executor_verification_failure(environment):
 
     task = environment[6]
 
-    report = executor.execute(task.id)
+    report = executor.execute(task.id, _lease=environment[10])
 
     assert report.requires_recovery
 
@@ -825,8 +864,10 @@ def test_executor_verification_failure(environment):
 
 
 def test_executor_invalid_verification_result(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     executor = make_executor(
         environment,
@@ -836,8 +877,7 @@ def test_executor_invalid_verification_result(
     )
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert report.requires_recovery
 
@@ -845,8 +885,10 @@ def test_executor_invalid_verification_result(
 
 
 def test_executor_invalid_change_result(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     executor = make_executor(
         environment,
@@ -856,8 +898,7 @@ def test_executor_invalid_change_result(
     )
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert report.requires_recovery
 
@@ -865,8 +906,10 @@ def test_executor_invalid_change_result(
 
 
 def test_executor_change_adapter_exception(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     def adapter(task, password):
 
@@ -880,8 +923,7 @@ def test_executor_change_adapter_exception(
     )
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert report.requires_recovery
 
@@ -889,8 +931,10 @@ def test_executor_change_adapter_exception(
 
 
 def test_executor_verification_exception(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     def adapter(task, password):
 
@@ -904,8 +948,7 @@ def test_executor_verification_exception(
     )
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert report.requires_recovery
 
@@ -913,8 +956,10 @@ def test_executor_verification_exception(
 
 
 def test_executor_recovery_committed_before_change(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     def adapter(task, password):
 
@@ -943,15 +988,16 @@ def test_executor_recovery_committed_before_change(
     )
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert report.completed
 
 
 def test_executor_same_replacement_used(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     observed = []
 
@@ -975,15 +1021,16 @@ def test_executor_same_replacement_used(
     )
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert report.completed
 
 
 def test_executor_original_preserved_during_verification(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     def verify(task, password):
 
@@ -1006,13 +1053,14 @@ def test_executor_original_preserved_during_verification(
     )
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert report.completed
 
 
-def test_executor_finalization_failure(environment):
+def test_executor_finalization_failure(owned_environment):
+
+    environment = owned_environment
 
     executor = make_executor(environment)
 
@@ -1035,7 +1083,7 @@ def test_executor_finalization_failure(environment):
 
     task = environment[6]
 
-    report = executor.execute(task.id)
+    report = executor.execute(task.id, _lease=environment[10])
 
     assert report.requires_recovery
 
@@ -1081,8 +1129,10 @@ def test_executor_cancelled_before_staging(
 
 
 def test_executor_cancelled_after_change(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     cancelled = False
 
@@ -1101,8 +1151,7 @@ def test_executor_cancelled_after_change(
 
     report = executor.execute(
         environment[6].id,
-        cancellation_callback=lambda: cancelled,
-    )
+        cancellation_callback=lambda: cancelled, _lease=environment[10])
 
     assert report.requires_recovery
 
@@ -1120,9 +1169,11 @@ def test_executor_cancelled_after_change(
     ],
 )
 def test_executor_invalid_generated_password(
-    environment,
+    owned_environment,
     invalid,
 ):
+
+    environment = owned_environment
 
     executor = make_executor(
         environment,
@@ -1130,8 +1181,7 @@ def test_executor_invalid_generated_password(
     )
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert (
         report.status
@@ -1142,8 +1192,10 @@ def test_executor_invalid_generated_password(
 
 
 def test_executor_password_factory_exception(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     def factory():
 
@@ -1157,8 +1209,7 @@ def test_executor_password_factory_exception(
     )
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert (
         report.status
@@ -1180,15 +1231,17 @@ def test_executor_locked_vault(environment):
 
 
 def test_executor_does_not_repeat_completed_rotation(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     executor = make_executor(environment)
 
     task = environment[6]
 
-    first = executor.execute(task.id)
-    second = executor.execute(task.id)
+    first = executor.execute(task.id, _lease=environment[10])
+    second = executor.execute(task.id, _lease=environment[10])
 
     assert first.completed
 
@@ -1201,8 +1254,10 @@ def test_executor_does_not_repeat_completed_rotation(
 
 
 def test_executor_preserves_interrupted_rotation(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     executor = make_executor(
         environment,
@@ -1214,8 +1269,8 @@ def test_executor_preserves_interrupted_rotation(
 
     task = environment[6]
 
-    first = executor.execute(task.id)
-    second = executor.execute(task.id)
+    first = executor.execute(task.id, _lease=environment[10])
+    second = executor.execute(task.id, _lease=environment[10])
 
     assert first.requires_recovery
     assert second.requires_recovery
@@ -1224,14 +1279,15 @@ def test_executor_preserves_interrupted_rotation(
 
 
 def test_executor_report_excludes_passwords(
-    environment,
+    owned_environment,
 ):
+
+    environment = owned_environment
 
     executor = make_executor(environment)
 
     report = executor.execute(
-        environment[6].id
-    )
+        environment[6].id, _lease=environment[10])
 
     assert ORIGINAL not in repr(report)
     assert REPLACEMENT not in repr(report)

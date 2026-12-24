@@ -1,3 +1,9 @@
+from owned_rotation_helpers import defer_owned
+
+from vaultrotate.storage.rotation_version import (
+    RotationVersionStore,
+)
+
 from vaultrotate.core.rotation_scheduler import SchedulerError
 
 import sqlite3
@@ -78,6 +84,14 @@ def environment(tmp_path):
 
     repository = RotationRepository(journal)
     repository.initialize()
+
+    versions = RotationVersionStore(
+        journal,
+        repository,
+    )
+
+    versions.initialize()
+
 
     queue = PersistentRotationQueue(repository)
 
@@ -616,7 +630,12 @@ def test_corrupted_intervention_blocks_scheduler(
         "first",
     )
 
-    environment[6].defer(
+    defer_owned(
+        environment[6],
+        RotationVersionStore(
+            environment[3],
+            environment[4]._repository,
+        ),
         task.id,
         ChallengeType.TOTP,
         ChallengeStage.LOGIN,
