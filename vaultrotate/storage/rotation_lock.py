@@ -1,15 +1,23 @@
 import os
-import stat
 import secrets
-
+import stat
 from contextlib import contextmanager
 from pathlib import Path
-from threading import get_ident, Lock
+from threading import Lock, get_ident
 
 try:
     import fcntl
 except ImportError:
     fcntl = None
+
+
+try:
+    if os.name == "nt":
+        from vaultrotate.storage import windows_rotation_lock as windows_lock
+    else:
+        windows_lock = None
+except ImportError:
+    windows_lock = None
 
 
 class RotationLockError(RuntimeError):
@@ -207,6 +215,15 @@ class RotationExecutionLease:
                 "Vault database identity changed."
             )
 
+        if os.name == "nt":
+            if windows_lock is None:
+                raise RotationLockError("OS-level rotation locking is unsupported.")
+            try:
+                windows_lock.validate_lock(self._fd, self._lock_path)
+            except windows_lock.WindowsLockError:
+                raise RotationLockError("Rotation lock identity changed.") from None
+            return
+
         try:
 
             opened = os.fstat(self._fd)
@@ -262,6 +279,37 @@ def rotation_execution_lock(
 
         yield lease
 
+        return
+
+    if os.name == "nt":
+        if windows_lock is None:
+            raise RotationLockError("OS-level rotation locking is unsupported.")
+        lock_path = get_rotation_lock_path(database_path)
+        handle = None
+        owner = None
+        try:
+            try:
+                handle = windows_lock.acquire_lock(lock_path)
+            except windows_lock.WindowsLockBusyError:
+                raise RotationLockBusyError(
+                    "Another rotation operation owns this vault."
+                ) from None
+            except windows_lock.WindowsLockError:
+                raise RotationLockError(
+                    "Unable to acquire secure rotation lock."
+                ) from None
+            owner = RotationExecutionLease(
+                database_path, lock_path, handle, vault=vault
+            )
+            _register(owner)
+            owner.require_owner(database_path, vault=vault)
+            yield owner
+        finally:
+            if owner is not None:
+                owner._active = False
+                _unregister(owner)
+            if handle is not None:
+                handle.Close()
         return
 
     if fcntl is None:

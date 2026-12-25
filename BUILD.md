@@ -10,6 +10,6 @@ python -m pytest tests/ -q
 python main.py
 ```
 
-On Windows use `py -3.12 -m venv .venv` and `.venv\Scripts\Activate.ps1` in PowerShell. Run the same pip, pytest and application commands.
+On Windows use `py -3.12 -m venv .venv` and `.venv\Scripts\Activate.ps1` in PowerShell. Run the same pip, pytest and application commands. Windows rotation locking uses the pinned Windows-only pywin32 dependency and requires a local fixed NTFS volume. Existing lock files with unsafe ownership, permissions, links or reparse points are rejected rather than silently repaired.
 
 The pinned dependencies must resolve on the target platform. The uploaded snapshot does not contain an installer build configuration; a reproducible Windows installer has not been verified. Do not publish a binary as a verified build of this source until its build recipe and platform tests are established.

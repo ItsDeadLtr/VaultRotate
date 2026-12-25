@@ -1,3 +1,5 @@
+from owned_rotation_helpers import rotation_owner, defer_owned
+
 import sqlite3
 
 import pytest
@@ -68,7 +70,7 @@ REPLACEMENT = "Dummy-Replacement-Password!2026"
 
 
 @pytest.fixture
-def environment(tmp_path):
+def environment(tmp_path, rotation_owner):
 
     vault = Vault(tmp_path / "vault.db")
     vault.create(MASTER)
@@ -137,6 +139,7 @@ def environment(tmp_path):
     versions.bind(task.id)
 
     yield {
+        "owner": rotation_owner,
         "vault": vault,
         "store": store,
         "credential": credential,
@@ -176,7 +179,9 @@ def add_intervention(
 
 def defer(environment):
 
-    return environment["deferral"].defer(
+    return defer_owned(
+        environment["deferral"],
+        environment["versions"],
         environment["task"].id,
         ChallengeType.CAPTCHA,
         ChallengeStage.LOGIN,
@@ -399,6 +404,8 @@ def test_pending_intervention_blocks_staging(
     challenge,
 ):
 
+    environment["owner"].start(environment["protected"], environment["task"].id)
+
     add_intervention(
         environment,
         challenge,
@@ -409,6 +416,7 @@ def test_pending_intervention_blocks_staging(
         environment["protected"].stage_replacement(
             environment["task"].id,
             REPLACEMENT,
+            lease=environment["owner"].lease,
         )
 
     assert_pending(environment)
@@ -419,6 +427,8 @@ def test_pending_intervention_blocks_staging(
 def test_corrupted_intervention_blocks_staging(
     environment,
 ):
+
+    environment["owner"].start(environment["protected"], environment["task"].id)
 
     add_intervention(environment)
 
@@ -439,6 +449,7 @@ def test_corrupted_intervention_blocks_staging(
         environment["protected"].stage_replacement(
             environment["task"].id,
             REPLACEMENT,
+            lease=environment["owner"].lease,
         )
 
     assert_pending(environment)
@@ -453,9 +464,12 @@ def test_pending_intervention_blocks_password_release(
     protected = environment["protected"]
     task = environment["task"]
 
+    environment["owner"].start(environment["protected"], environment["task"].id)
+
     protected.stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=environment["owner"].lease,
     )
 
     add_intervention(environment)
@@ -463,7 +477,8 @@ def test_pending_intervention_blocks_password_release(
     with pytest.raises(ProtectedRotationError):
 
         protected.prepare_website_change(
-            task.id
+            task.id,
+            lease=environment["owner"].lease,
         )
 
     persisted = environment["repository"].get(
@@ -519,9 +534,12 @@ def test_resolved_intervention_allows_staging(
         confirmed=True,
     )
 
+    environment["owner"].start(environment["protected"], environment["task"].id)
+
     staged = environment["protected"].stage_replacement(
         updated.id,
         REPLACEMENT,
+        lease=environment["owner"].lease,
     )
 
     assert staged.state == RotationState.GENERATED
@@ -533,9 +551,12 @@ def test_normal_staging_remains_supported(
     environment,
 ):
 
+    environment["owner"].start(environment["protected"], environment["task"].id)
+
     updated = environment["protected"].stage_replacement(
         environment["task"].id,
         REPLACEMENT,
+        lease=environment["owner"].lease,
     )
 
     assert updated.state == RotationState.GENERATED
@@ -550,13 +571,17 @@ def test_normal_password_release_remains_supported(
     protected = environment["protected"]
     task = environment["task"]
 
+    environment["owner"].start(environment["protected"], environment["task"].id)
+
     protected.stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=environment["owner"].lease,
     )
 
     password = protected.prepare_website_change(
-        task.id
+        task.id,
+        lease=environment["owner"].lease,
     )
 
     assert password.get_secret_value() == REPLACEMENT
@@ -575,6 +600,8 @@ def test_blocked_staging_preserves_original_password(
     environment,
 ):
 
+    environment["owner"].start(environment["protected"], environment["task"].id)
+
     add_intervention(environment)
 
     with pytest.raises(ProtectedRotationError):
@@ -582,6 +609,7 @@ def test_blocked_staging_preserves_original_password(
         environment["protected"].stage_replacement(
             environment["task"].id,
             REPLACEMENT,
+            lease=environment["owner"].lease,
         )
 
     credential = environment["store"].get(

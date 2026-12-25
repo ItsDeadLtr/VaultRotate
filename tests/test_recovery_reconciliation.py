@@ -1,3 +1,5 @@
+from owned_rotation_helpers import rotation_owner
+
 
 from vaultrotate.core.protected_rotation import ProtectedRotation
 from vaultrotate.storage.rotation_version import RotationVersionStore
@@ -45,7 +47,7 @@ REPLACEMENT = "Dummy-Replacement-Password!2026"
 
 
 @pytest.fixture
-def environment(tmp_path):
+def environment(tmp_path, rotation_owner):
 
     path = tmp_path / "vault.db"
 
@@ -94,6 +96,7 @@ def environment(tmp_path):
         task,
         lifecycle,
         reconciler,
+        rotation_owner,
     )
 
     vault.lock()
@@ -110,9 +113,12 @@ def stage(environment):
     task = environment[7]
     lifecycle = environment[8]
 
+    environment[10].start(lifecycle, task.id)
+
     return lifecycle.stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=environment[10].lease,
     )
 
 
@@ -122,7 +128,7 @@ def prepare(environment):
     task = environment[7]
     lifecycle = environment[8]
 
-    lifecycle.prepare_website_change(task.id)
+    lifecycle.prepare_website_change(task.id, lease=environment[10].lease)
 
 
 def verify(environment):
@@ -131,9 +137,9 @@ def verify(environment):
     task = environment[7]
     lifecycle = environment[8]
 
-    lifecycle.confirm_website_changed(task.id)
+    lifecycle.confirm_website_changed(task.id, lease=environment[10].lease)
 
-    lifecycle.confirm_password_verified(task.id)
+    lifecycle.confirm_password_verified(task.id, lease=environment[10].lease)
 
 
 def test_pending_task_is_consistent(environment):
@@ -178,7 +184,7 @@ def test_verification_required(environment):
     task = environment[7]
     lifecycle = environment[8]
 
-    lifecycle.confirm_website_changed(task.id)
+    lifecycle.confirm_website_changed(task.id, lease=environment[10].lease)
 
     report = environment[9].inspect()
 
@@ -330,7 +336,7 @@ def test_completed_rotation_consistent(environment):
 
     committer = PersistentRotationCommitter(journal, repository, RotationVersionStore(journal, repository))
 
-    committer.finalize(task.id)
+    committer.finalize(task.id, lease=environment[10].lease)
 
     report = environment[9].inspect()
 
@@ -461,6 +467,7 @@ def test_restart_reconciliation(environment):
     vault = environment[0]
     path = environment[1]
 
+    environment[10].close()
     vault.lock()
 
     reopened = Vault(path)

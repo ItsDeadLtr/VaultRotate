@@ -1,3 +1,5 @@
+from owned_rotation_helpers import rotation_owner
+
 import sqlite3
 
 
@@ -356,6 +358,7 @@ def test_protected_account_remains_readable(
 
 
 def test_authorized_atomic_rotation_allowed(
+    rotation_owner,
     environment,
 ):
 
@@ -368,20 +371,23 @@ def test_authorized_atomic_rotation_allowed(
 
     lifecycle = build_protected_lifecycle(journal, repository, task)
 
+    lease = rotation_owner.start(lifecycle, task.id)
+
     lifecycle.stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=lease,
     )
 
-    lifecycle.prepare_website_change(task.id)
+    lifecycle.prepare_website_change(task.id, lease=lease)
 
-    lifecycle.confirm_website_changed(task.id)
+    lifecycle.confirm_website_changed(task.id, lease=lease)
 
-    lifecycle.confirm_password_verified(task.id)
+    lifecycle.confirm_password_verified(task.id, lease=lease)
 
     committer = PersistentRotationCommitter(journal, repository, RotationVersionStore(journal, repository))
 
-    result = committer.finalize(task.id)
+    result = committer.finalize(task.id, lease=lease)
 
     assert result.state == RotationState.COMPLETED
 
@@ -394,6 +400,7 @@ def test_authorized_atomic_rotation_allowed(
 
 
 def test_completed_rotation_allows_update(
+    rotation_owner,
     environment,
 ):
 
@@ -406,18 +413,21 @@ def test_completed_rotation_allows_update(
 
     lifecycle = build_protected_lifecycle(journal, repository, task)
 
+    lease = rotation_owner.start(lifecycle, task.id)
+
     lifecycle.stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=lease,
     )
 
-    lifecycle.prepare_website_change(task.id)
-    lifecycle.confirm_website_changed(task.id)
-    lifecycle.confirm_password_verified(task.id)
+    lifecycle.prepare_website_change(task.id, lease=lease)
+    lifecycle.confirm_website_changed(task.id, lease=lease)
+    lifecycle.confirm_password_verified(task.id, lease=lease)
 
     committer = PersistentRotationCommitter(journal, repository, RotationVersionStore(journal, repository))
 
-    committer.finalize(task.id)
+    committer.finalize(task.id, lease=lease)
 
     updated = store.get(credential.id)
 

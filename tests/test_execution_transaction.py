@@ -1,3 +1,5 @@
+from lock_platform_helpers import make_lock_permissions_unsafe
+
 import sqlite3
 
 from threading import Event, Thread
@@ -498,8 +500,6 @@ def test_lockfile_tampering_rolls_back(
 
                 insert_value(connection)
 
-                get_rotation_lock_path(
-                    environment["path"]
-                ).chmod(0o644)
+                make_lock_permissions_unsafe(get_rotation_lock_path(environment["path"]))
 
     assert read_values(environment) == []

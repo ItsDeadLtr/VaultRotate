@@ -1,3 +1,5 @@
+from lock_platform_helpers import make_lock_permissions_unsafe
+
 import os
 
 import pytest
@@ -309,9 +311,7 @@ def test_lock_permission_change_detected(vault):
         vault=vault,
     ) as lease:
 
-        get_rotation_lock_path(
-            vault.path
-        ).chmod(0o644)
+        make_lock_permissions_unsafe(get_rotation_lock_path(vault.path))
 
         with pytest.raises(RotationLockError):
 

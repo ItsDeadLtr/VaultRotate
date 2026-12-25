@@ -1,3 +1,5 @@
+from owned_rotation_helpers import defer_owned
+
 import sqlite3
 
 import pytest
@@ -107,7 +109,9 @@ def add_deferred_account(
         100,
     )
 
-    intervention = environment["deferral"].defer(
+    intervention = defer_owned(
+        environment["deferral"],
+        environment["service"]._resumption._versions,
         task.id,
         challenge,
         ChallengeStage.LOGIN,

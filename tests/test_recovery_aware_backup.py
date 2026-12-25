@@ -1,3 +1,5 @@
+from owned_rotation_helpers import rotation_owner
+
 import hashlib
 import sqlite3
 
@@ -42,7 +44,7 @@ REPLACEMENT = "Dummy-Replacement-Password!2026"
 
 
 @pytest.fixture
-def environment(tmp_path):
+def environment(tmp_path, rotation_owner):
 
     path = tmp_path / "vault.db"
 
@@ -101,6 +103,7 @@ def environment(tmp_path):
         versions,
         protected,
         committer,
+        rotation_owner,
     )
 
     vault.lock()
@@ -110,9 +113,12 @@ def stage(environment):
 
     task = environment[6]
 
+    environment[10].start(environment[8], task.id)
+
     return environment[8].stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=environment[10].lease,
     )
 
 
@@ -123,7 +129,8 @@ def prepare(environment):
     task = environment[6]
 
     environment[8].prepare_website_change(
-        task.id
+        task.id,
+        lease=environment[10].lease,
     )
 
 
@@ -134,9 +141,9 @@ def verify(environment):
     task = environment[6]
     protected = environment[8]
 
-    protected.confirm_website_changed(task.id)
+    protected.confirm_website_changed(task.id, lease=environment[10].lease)
 
-    protected.confirm_password_verified(task.id)
+    protected.confirm_password_verified(task.id, lease=environment[10].lease)
 
 
 def create_backup(environment):
@@ -231,7 +238,7 @@ def test_completed_rotation_backup(environment):
 
     task = environment[6]
 
-    environment[9].finalize(task.id)
+    environment[9].finalize(task.id, lease=environment[10].lease)
 
     report = verify_backup(
         create_backup(environment),

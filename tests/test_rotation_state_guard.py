@@ -1,3 +1,5 @@
+from owned_rotation_helpers import rotation_owner
+
 import sqlite3
 
 import pytest
@@ -72,7 +74,7 @@ REPLACEMENT = "Dummy-Replacement-Password!2026"
 
 
 @pytest.fixture
-def environment(tmp_path):
+def environment(tmp_path, rotation_owner):
 
     vault = Vault(tmp_path / "vault.db")
     vault.create(MASTER)
@@ -127,6 +129,7 @@ def environment(tmp_path):
     versions.bind(task.id)
 
     yield {
+        "owner": rotation_owner,
         "vault": vault,
         "store": store,
         "credential": credential,
@@ -151,11 +154,14 @@ def current_task(environment):
 
 def stage(environment):
 
+    environment["owner"].start(environment["protected"], environment["task"].id)
+
     return environment[
         "protected"
     ].stage_replacement(
         environment["task"].id,
         REPLACEMENT,
+        lease=environment["owner"].lease,
     )
 
 
@@ -166,7 +172,8 @@ def prepare(environment):
     environment[
         "protected"
     ].prepare_website_change(
-        environment["task"].id
+        environment["task"].id,
+        lease=environment["owner"].lease,
     )
 
     return current_task(environment)
@@ -179,7 +186,8 @@ def change(environment):
     return environment[
         "protected"
     ].confirm_website_changed(
-        environment["task"].id
+        environment["task"].id,
+        lease=environment["owner"].lease,
     )
 
 
@@ -190,7 +198,8 @@ def verify(environment):
     return environment[
         "protected"
     ].confirm_password_verified(
-        environment["task"].id
+        environment["task"].id,
+        lease=environment["owner"].lease,
     )
 
 
@@ -477,7 +486,7 @@ def test_protected_lifecycle_completes(environment):
 
     completed = environment[
         "committer"
-    ].finalize(verified.id)
+    ].finalize(verified.id, lease=environment["owner"].lease)
 
     assert completed.state == RotationState.COMPLETED
 

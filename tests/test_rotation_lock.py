@@ -1,3 +1,5 @@
+from lock_platform_helpers import make_lock_permissions_unsafe, make_symlink
+
 import os
 import stat
 import subprocess
@@ -254,18 +256,35 @@ def test_lock_file_permissions(database):
             database
         ).stat()
 
-        assert stat.S_IMODE(
-            metadata.st_mode
-        ) == 0o600
+        if os.name == "nt":
+            import win32security
+            from vaultrotate.storage.windows_rotation_lock import current_user_sid
+
+            descriptor = win32security.GetNamedSecurityInfo(
+                str(get_rotation_lock_path(database)),
+                win32security.SE_FILE_OBJECT,
+                win32security.OWNER_SECURITY_INFORMATION
+                | win32security.DACL_SECURITY_INFORMATION,
+            )
+            sid = win32security.ConvertSidToStringSid(current_user_sid())
+            assert win32security.ConvertSidToStringSid(
+                descriptor.GetSecurityDescriptorOwner()
+            ) == sid
+            assert descriptor.GetSecurityDescriptorControl()[0] & 0x1000
+            dacl = descriptor.GetSecurityDescriptorDacl()
+            assert dacl.GetAceCount() == 1
+            header, mask, trustee = dacl.GetAce(0)
+            assert (header, mask) == ((0, 0), 0x001F01FF)
+            assert win32security.ConvertSidToStringSid(trustee) == sid
+        else:
+            assert stat.S_IMODE(metadata.st_mode) == 0o600
 
 
 def test_lock_file_contains_no_data(database):
 
     with rotation_execution_lock(database):
 
-        assert get_rotation_lock_path(
-            database
-        ).read_bytes() == b""
+        assert get_rotation_lock_path(database).stat().st_size == 0
 
 
 def test_insecure_lock_permissions_rejected(database):
@@ -273,7 +292,7 @@ def test_insecure_lock_permissions_rejected(database):
     lock_path = get_rotation_lock_path(database)
 
     lock_path.touch()
-    lock_path.chmod(0o644)
+    make_lock_permissions_unsafe(lock_path)
 
     with pytest.raises(RotationLockError):
 
@@ -289,7 +308,7 @@ def test_lock_symlink_rejected(database, tmp_path):
 
     lock_path = get_rotation_lock_path(database)
 
-    lock_path.symlink_to(target)
+    make_symlink(lock_path, target)
 
     with pytest.raises(RotationLockError):
 
@@ -306,7 +325,7 @@ def test_database_symlink_uses_same_lock(
 
     alias = tmp_path / "alias.db"
 
-    alias.symlink_to(database)
+    make_symlink(alias, database)
 
     with rotation_execution_lock(database):
 
@@ -441,33 +460,18 @@ with rotation_execution_lock(sys.argv[1]):
         text=True,
     )
 
-    try:
+    # Windows select() only accepts sockets, not subprocess pipes.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        try:
+            line = executor.submit(process.stdout.readline)
+            assert line.result(timeout=10).strip() == "LOCKED"
 
-        import select
-
-        ready, _, _ = select.select(
-            [process.stdout],
-            [],
-            [],
-            10,
-        )
-
-        assert ready
-
-        assert (
-            process.stdout.readline().strip()
-            == "LOCKED"
-        )
-
-        with pytest.raises(RotationLockBusyError):
-
-            with rotation_execution_lock(database):
-                pass
-
-    finally:
-
-        process.kill()
-        process.communicate(timeout=10)
+            with pytest.raises(RotationLockBusyError):
+                with rotation_execution_lock(database):
+                    pass
+        finally:
+            process.kill()
+            process.communicate(timeout=10)
 
     with rotation_execution_lock(database) as lease:
 
@@ -481,12 +485,17 @@ def test_replaced_lock_identity_detected(database):
         lock_path = get_rotation_lock_path(database)
 
         # Simulated tampering in an isolated test directory.
-        lock_path.unlink()
-        lock_path.touch(mode=0o600)
-
-        with pytest.raises(RotationLockError):
-
+        if os.name == "nt":
+            # Windows refuses deletion while the native handle is held.
+            with pytest.raises(PermissionError):
+                lock_path.unlink()
             lease.require_owner(database)
+        else:
+            lock_path.unlink()
+            lock_path.touch(mode=0o600)
+
+            with pytest.raises(RotationLockError):
+                lease.require_owner(database)
 
 
 def test_unsupported_platform_fails_closed(
@@ -498,8 +507,21 @@ def test_unsupported_platform_fails_closed(
         "vaultrotate.storage.rotation_lock.fcntl",
         None,
     )
+    monkeypatch.setattr(
+        "vaultrotate.storage.rotation_lock.windows_lock",
+        None,
+    )
 
     with pytest.raises(RotationLockError):
 
         with rotation_execution_lock(database):
             pass
+
+def test_hardlinked_lock_file_rejected(database, tmp_path):
+    lock_path = get_rotation_lock_path(database)
+    with rotation_execution_lock(database):
+        pass
+    os.link(lock_path, tmp_path / "lock-alias")
+    with pytest.raises(RotationLockError):
+        with rotation_execution_lock(database):
+            pytest.fail("Hard-linked lock was accepted.")

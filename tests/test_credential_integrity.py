@@ -1,3 +1,5 @@
+from owned_rotation_helpers import rotation_owner, defer_owned
+
 import sqlite3
 import secrets
 
@@ -18,6 +20,7 @@ from vaultrotate.core.persistent_rotation_queue import (
 )
 
 from vaultrotate.core.protected_rotation import (
+    ProtectedRotationError,
     ProtectedRotation,
 )
 
@@ -75,7 +78,7 @@ REPLACEMENT = "Dummy-Replacement-Password!2026"
 
 
 @pytest.fixture
-def environment(tmp_path):
+def environment(tmp_path, rotation_owner):
 
     vault = Vault(tmp_path / "vault.db")
     vault.create(MASTER)
@@ -148,6 +151,7 @@ def environment(tmp_path):
     )
 
     yield {
+        "owner": rotation_owner,
         "vault": vault,
         "store": store,
         "credential": credential,
@@ -211,11 +215,14 @@ def stage(environment):
 
     bind(environment)
 
+    environment["owner"].start(environment["protected"], environment["task"].id)
+
     return environment[
         "protected"
     ].stage_replacement(
         environment["task"].id,
         REPLACEMENT,
+        lease=environment["owner"].lease,
     )
 
 
@@ -227,11 +234,12 @@ def verify(environment):
 
     protected = environment["protected"]
 
-    protected.prepare_website_change(task_id)
-    protected.confirm_website_changed(task_id)
+    protected.prepare_website_change(task_id, lease=environment["owner"].lease)
+    protected.confirm_website_changed(task_id, lease=environment["owner"].lease)
 
     return protected.confirm_password_verified(
-        task_id
+        task_id,
+        lease=environment["owner"].lease,
     )
 
 
@@ -565,7 +573,8 @@ def test_missing_binding_blocks_finalization(
     with pytest.raises(RotationCommitError):
 
         environment["committer"].finalize(
-            task.id
+            task.id,
+            lease=environment["owner"].lease,
         )
 
     assert_recovery_preserved(environment)
@@ -589,7 +598,8 @@ def test_corrupted_credential_blocks_finalization(
     with pytest.raises(RotationCommitError):
 
         environment["committer"].finalize(
-            task.id
+            task.id,
+            lease=environment["owner"].lease,
         )
 
     assert_recovery_preserved(environment)
@@ -622,7 +632,8 @@ def test_stale_valid_credential_blocks_finalization(
     with pytest.raises(RotationCommitError):
 
         environment["committer"].finalize(
-            task.id
+            task.id,
+            lease=environment["owner"].lease,
         )
 
     assert_recovery_preserved(environment)
@@ -655,7 +666,8 @@ def test_corrupted_tag_blocks_finalization(
     with pytest.raises(RotationCommitError):
 
         environment["committer"].finalize(
-            task.id
+            task.id,
+            lease=environment["owner"].lease,
         )
 
     assert_recovery_preserved(environment)
@@ -672,11 +684,11 @@ def test_corruption_blocks_password_release(
         b"x" * 128,
     )
 
-    with pytest.raises(CredentialVersionError):
+    with pytest.raises(ProtectedRotationError):
 
         environment[
             "protected"
-        ].prepare_website_change(task.id)
+        ].prepare_website_change(task.id, lease=environment["owner"].lease)
 
     assert_recovery_preserved(environment)
 
@@ -691,7 +703,9 @@ def test_corruption_blocks_resumption(environment):
 
     task = environment["task"]
 
-    intervention = environment["deferral"].defer(
+    intervention = defer_owned(
+        environment["deferral"],
+        environment["versions"],
         task.id,
         ChallengeType.CAPTCHA,
         ChallengeStage.LOGIN,
@@ -726,7 +740,7 @@ def test_valid_rotation_still_completes(environment):
 
     result = environment[
         "committer"
-    ].finalize(task.id)
+    ].finalize(task.id, lease=environment["owner"].lease)
 
     assert result.state == RotationState.COMPLETED
 
@@ -742,16 +756,25 @@ def test_valid_rotation_still_completes(environment):
     )
 
 
-def test_finalization_remains_idempotent(environment):
+def test_finalization_rejects_replay(environment):
 
     task = verify(environment)
 
     first = environment["committer"].finalize(
-        task.id
+        task.id,
+        lease=environment["owner"].lease,
     )
 
-    second = environment["committer"].finalize(
-        task.id
-    )
+    assert first.state == RotationState.COMPLETED
 
-    assert first == second
+    with environment["journal"]._connection() as connection:
+        before = tuple(connection.iterdump())
+
+    with pytest.raises(RotationCommitError, match="already been finalized"):
+        environment["committer"].finalize(task.id, lease=environment["owner"].lease)
+
+    with environment["journal"]._connection() as connection:
+        assert tuple(connection.iterdump()) == before
+
+    assert environment["repository"].get(task.id) == first
+    assert environment["journal"].count() == 0

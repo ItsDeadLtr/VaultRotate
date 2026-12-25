@@ -1,3 +1,5 @@
+from owned_rotation_helpers import rotation_owner
+
 
 from vaultrotate.core.protected_rotation import ProtectedRotation
 from vaultrotate.storage.rotation_version import RotationVersionStore
@@ -190,7 +192,7 @@ def test_fail_task(environment):
     assert updated.state == RotationState.FAILED
 
 
-def test_statistics(environment):
+def test_statistics(environment, rotation_owner):
 
     vault, path, journal, repository, queue = environment
 
@@ -206,12 +208,15 @@ def test_statistics(environment):
         first,
     )
 
+    queue.cancel(second.id)
+
+    lease = rotation_owner.start(lifecycle, first.id)
+
     lifecycle.stage_replacement(
         first.id,
         REPLACEMENT,
+        lease=lease,
     )
-
-    queue.cancel(second.id)
 
     stats = queue.statistics()
 
@@ -233,7 +238,7 @@ def test_reopen_queue(environment):
     assert reopened.get(task.id) == task
 
 
-def test_restart_persistence(environment):
+def test_restart_persistence(environment, rotation_owner):
 
     vault, path, journal, repository, queue = environment
 
@@ -250,11 +255,15 @@ def test_restart_persistence(environment):
         task,
     )
 
+    lease = rotation_owner.start(lifecycle, task.id)
+
     updated = lifecycle.stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=lease,
     )
 
+    rotation_owner.close()
     vault.lock()
 
     reopened = Vault(path)
@@ -302,7 +311,7 @@ def test_recovery_blocks_duplicate(environment):
         queue.add("dummy-account", 100)
 
 
-def test_lifecycle_staging(environment):
+def test_lifecycle_staging(environment, rotation_owner):
     _, _, journal, _, queue = environment
 
     create_test_account(environment, "dummy-account")
@@ -311,9 +320,12 @@ def test_lifecycle_staging(environment):
 
     lifecycle = build_protected_lifecycle(journal, environment[3], task)
 
+    lease = rotation_owner.start(lifecycle, task.id)
+
     lifecycle.stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=lease,
     )
 
     assert journal.count() == 1
@@ -324,7 +336,7 @@ def test_lifecycle_staging(environment):
     )
 
 
-def test_lifecycle_recovery_state(environment):
+def test_lifecycle_recovery_state(environment, rotation_owner):
     _, _, journal, _, queue = environment
 
     create_test_account(environment, "dummy-account")
@@ -333,12 +345,15 @@ def test_lifecycle_recovery_state(environment):
 
     lifecycle = build_protected_lifecycle(journal, environment[3], task)
 
+    lease = rotation_owner.start(lifecycle, task.id)
+
     lifecycle.stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=lease,
     )
 
-    lifecycle.prepare_website_change(task.id)
+    lifecycle.prepare_website_change(task.id, lease=lease)
 
     assert (
         queue.get(task.id).state
@@ -346,7 +361,7 @@ def test_lifecycle_recovery_state(environment):
     )
 
 
-def test_lifecycle_verification(environment):
+def test_lifecycle_verification(environment, rotation_owner):
     _, _, journal, _, queue = environment
 
     create_test_account(environment, "dummy-account")
@@ -355,16 +370,20 @@ def test_lifecycle_verification(environment):
 
     lifecycle = build_protected_lifecycle(journal, environment[3], task)
 
+    lease = rotation_owner.start(lifecycle, task.id)
+
     lifecycle.stage_replacement(
         task.id,
         REPLACEMENT,
+        lease=lease,
     )
 
-    lifecycle.prepare_website_change(task.id)
-    lifecycle.confirm_website_changed(task.id)
+    lifecycle.prepare_website_change(task.id, lease=lease)
+    lifecycle.confirm_website_changed(task.id, lease=lease)
 
     lifecycle.confirm_password_verified(
-        task.id
+        task.id,
+        lease=lease,
     )
 
     assert (

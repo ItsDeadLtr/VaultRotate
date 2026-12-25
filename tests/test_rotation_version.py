@@ -1,3 +1,5 @@
+from owned_rotation_helpers import rotation_owner
+
 from vaultrotate.core.protected_rotation import ProtectedRotation
 
 import sqlite3
@@ -153,7 +155,7 @@ def test_missing_task_rejected(environment):
         versions.bind("missing-task")
 
 
-def test_non_pending_task_rejected(environment):
+def test_non_pending_task_rejected(environment, rotation_owner):
 
     journal = environment[3]
     repository = environment[4]
@@ -168,9 +170,12 @@ def test_non_pending_task_rejected(environment):
         versions,
     )
 
+    lease = rotation_owner.start(lifecycle, task.id)
+
     lifecycle.stage_replacement(
         task.id,
         "Dummy-Replacement-Password!2026",
+        lease=lease,
     )
 
     assert repository.get(task.id).state == RotationState.GENERATED
