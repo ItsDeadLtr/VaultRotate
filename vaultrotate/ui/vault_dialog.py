@@ -6,7 +6,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from vaultrotate.ui.theme import STYLESHEET
+from vaultrotate.ui.components import brand_header
+from vaultrotate.ui.theme import DANGER, STYLESHEET
 
 
 class VaultDialog(QDialog):
@@ -18,39 +19,38 @@ class VaultDialog(QDialog):
         self.creating = not vault.is_initialized
 
         self.setWindowTitle("VaultRotate by DeadLtr_")
-        self.setFixedWidth(440)
+        self.setFixedWidth(460)
         self.setStyleSheet(STYLESHEET)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(30, 30, 30, 30)
-        layout.setSpacing(15)
+        layout.setSpacing(10)
 
-        title = QLabel("VaultRotate")
-        title.setStyleSheet(
-            "font-size: 30px;"
-            "font-weight: bold;"
-            "color: #22c55e;"
-        )
-
-        author = QLabel("by DeadLtr_")
+        layout.addLayout(brand_header(52))
+        layout.addSpacing(16)
 
         heading = QLabel(
             "Create your secure vault"
             if self.creating
             else "Unlock your secure vault"
         )
-
-        heading.setStyleSheet(
-            "font-size: 20px; font-weight: bold;"
-        )
-
-        layout.addWidget(title)
-        layout.addWidget(author)
-        layout.addSpacing(15)
+        heading.setObjectName("heading")
+        heading.setWordWrap(True)
         layout.addWidget(heading)
+        description = QLabel(
+            "Choose a master password to protect your local credentials."
+            if self.creating
+            else "Enter your master password to access your encrypted credentials."
+        )
+        description.setObjectName("subtitle")
+        description.setWordWrap(True)
+        layout.addWidget(description)
+        layout.addSpacing(8)
+        layout.addWidget(QLabel("Master password"))
 
         self.password = QLineEdit()
-        self.password.setPlaceholderText("Master password")
+        self.password.setPlaceholderText("Enter master password")
+        self.password.setAccessibleName("Master password")
         self.password.setEchoMode(
             QLineEdit.EchoMode.Password
         )
@@ -65,17 +65,19 @@ class VaultDialog(QDialog):
             QLineEdit.EchoMode.Password
         )
 
+        self.confirm.setAccessibleName("Confirm master password")
         if self.creating:
+            layout.addWidget(QLabel("Confirm master password"))
             layout.addWidget(self.confirm)
-            layout.addWidget(
-                QLabel("Minimum 16 characters.")
-            )
+            hint = QLabel("At least 16 characters.")
+            hint.setObjectName("subtitle")
+            layout.addWidget(hint)
         else:
             self.confirm.hide()
 
         self.error = QLabel("")
         self.error.setWordWrap(True)
-        self.error.setStyleSheet("color: #f85149;")
+        self.error.setStyleSheet(f"color: {DANGER};")
         layout.addWidget(self.error)
 
         self.submit = QPushButton(
@@ -85,6 +87,7 @@ class VaultDialog(QDialog):
         )
 
         self.submit.setObjectName("primary")
+        self.submit.setDefault(True)
         self.submit.clicked.connect(self.authenticate)
 
         layout.addWidget(self.submit)
@@ -92,9 +95,8 @@ class VaultDialog(QDialog):
         footer = QLabel(
             "AES-256-GCM | Argon2id | Local storage"
         )
-        footer.setStyleSheet(
-            "color: #8b949e; font-size: 11px;"
-        )
+        footer.setObjectName("subtitle")
+        footer.setWordWrap(True)
 
         layout.addWidget(footer)
 

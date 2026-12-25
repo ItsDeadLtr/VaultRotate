@@ -1,28 +1,29 @@
-from vaultrotate.security.remediation import recommend_action
-from vaultrotate.ui.network_consent import confirm_breach_scan
-from PySide6.QtWidgets import QCheckBox, QMessageBox
-from PySide6.QtWidgets import QProgressBar
-
-from vaultrotate.ui.scan_worker import ScanWorker
-from vaultrotate.storage.inventory import list_accounts
-from vaultrotate.storage.credentials import CredentialStore
-
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QWidget,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-    QHBoxLayout,
-    QGridLayout,
-    QFrame,
+    QAbstractItemView,
+    QCheckBox,
     QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QProgressBar,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
-    QHeaderView,
-    QAbstractItemView,
+    QVBoxLayout,
+    QWidget,
 )
 
+from vaultrotate.security.remediation import recommend_action
+from vaultrotate.storage.credentials import CredentialStore
+from vaultrotate.storage.inventory import list_accounts
+from vaultrotate.ui.components import metric_card, polish_table, set_metric_value
+from vaultrotate.ui.network_consent import confirm_breach_scan
+from vaultrotate.ui.scan_worker import ScanWorker
+from vaultrotate.ui.theme import DANGER, MUTED, SUCCESS, TEXT, WARNING, WEAK
 
 
 class SecurityDashboard(QWidget):
@@ -37,118 +38,95 @@ class SecurityDashboard(QWidget):
         self.accept_scan_results = False
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(25, 25, 25, 25)
-        layout.setSpacing(15)
+        layout.setContentsMargins(24, 22, 24, 20)
+        layout.setSpacing(11)
 
         heading = QLabel("Security Overview")
         heading.setObjectName("heading")
         layout.addWidget(heading)
 
         subtitle = QLabel(
-            "Password security intelligence and remediation"
+            "Review password strength, reuse and account risk."
         )
         subtitle.setObjectName("subtitle")
+        subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
 
-        toolbar = QHBoxLayout()
+        scan_panel = QFrame()
+        scan_panel.setObjectName("panel")
+        scan_layout = QVBoxLayout(scan_panel)
+        scan_layout.setContentsMargins(13, 10, 13, 10)
+        scan_layout.setSpacing(7)
 
-        self.scan_button = QPushButton("Run Security Scan")
-        self.scan_button.setObjectName("primary")
-        self.scan_button.clicked.connect(self.scan)
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        scan_heading = QLabel("Security scan")
+        scan_heading.setObjectName("sectionHeading")
+        toolbar.addWidget(scan_heading, 1)
 
         self.cancel_button = QPushButton("Cancel Scan")
         self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(self.cancel_scan)
-
-        toolbar.addWidget(self.scan_button)
         toolbar.addWidget(self.cancel_button)
-        toolbar.addStretch()
 
-        layout.addLayout(toolbar)
+        self.scan_button = QPushButton("Run Security Scan")
+        self.scan_button.setObjectName("primary")
+        self.scan_button.clicked.connect(self.scan)
+        toolbar.addWidget(self.scan_button)
+        scan_layout.addLayout(toolbar)
 
         self.online_scan = QCheckBox("Include online breach detection (HIBP)")
         self.online_scan.setChecked(False)
-        layout.addWidget(self.online_scan)
+        scan_layout.addWidget(self.online_scan)
+
+        privacy = QLabel(
+            "Strength and reuse analysis are local. "
+            "Optional breach scanning uses HIBP hash-prefix queries."
+        )
+        privacy.setWordWrap(True)
+        privacy.setObjectName("subtitle")
+        scan_layout.addWidget(privacy)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(True)
         self.progress_bar.hide()
+        scan_layout.addWidget(self.progress_bar)
 
-        layout.addWidget(self.progress_bar)
-
-
-        scan_button = QPushButton("Run Security Scan")
-        scan_button.setObjectName("primary")
-        scan_button.clicked.connect(self.scan)
-
-        toolbar.addWidget(scan_button)
-        toolbar.addStretch()
-
-        layout.addLayout(toolbar)
+        self.status = QLabel("Run a local security scan to begin.")
+        self.status.setWordWrap(True)
+        self.status.setObjectName("statusText")
+        scan_layout.addWidget(self.status)
+        layout.addWidget(scan_panel)
 
         grid = QGridLayout()
-        grid.setSpacing(12)
-
+        grid.setSpacing(9)
         definitions = [
-            ("total", "Total Accounts", "#e6edf3"),
-            ("weak", "Weak Passwords", "#f97316"),
-            ("reused", "Reused Passwords", "#d29922"),
-            ("compromised", "Compromised", "#f85149"),
-            ("rotation", "Need Rotation", "#f85149"),
-            ("unchecked", "Breach Unchecked", "#8b949e"),
+            ("total", "Total Accounts", TEXT),
+            ("weak", "Weak Passwords", WEAK),
+            ("reused", "Reused Passwords", WARNING),
+            ("compromised", "Compromised", DANGER),
+            ("rotation", "Need Rotation", DANGER),
+            ("unchecked", "Breach Unchecked", MUTED),
         ]
-
-        for index, (key, title, color) in enumerate(
-            definitions
-        ):
-            card = QFrame()
-
-            card.setStyleSheet(
-                "QFrame {"
-                "background-color: #161b22;"
-                "border: 1px solid #30363d;"
-                "border-radius: 10px;"
-                "}"
-            )
-
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(
-                18, 15, 18, 15
-            )
-
-            label = QLabel(title)
-            label.setStyleSheet(
-                "color: #8b949e; border: none;"
-            )
-
-            value = QLabel("—")
-            value.setStyleSheet(
-                f"color: {color};"
-                "font-size: 30px;"
-                "font-weight: bold;"
-                "border: none;"
-            )
-
-            card_layout.addWidget(label)
-            card_layout.addWidget(value)
-
+        for index, (key, title, color) in enumerate(definitions):
+            card, value = metric_card(title, color=color)
             self.metrics[key] = value
-
-            grid.addWidget(
-                card,
-                index // 3,
-                index % 3,
-            )
+            grid.addWidget(card, index // 3, index % 3)
+        for column in range(3):
+            grid.setColumnStretch(column, 1)
 
         layout.addLayout(grid)
 
         findings = QHBoxLayout()
-        findings.addWidget(QLabel("Account Findings"))
+        findings_heading = QLabel("Account Findings")
+        findings_heading.setObjectName("sectionHeading")
+        findings.addWidget(findings_heading)
         findings.addStretch()
 
         self.filter = QComboBox()
+        self.filter.setAccessibleName("Filter account findings")
         self.filter.addItems([
             "All Accounts",
             "Weak Passwords",
@@ -158,56 +136,32 @@ class SecurityDashboard(QWidget):
             "Breach Unchecked",
             "Strength Unchecked",
         ])
-
-        self.filter.currentTextChanged.connect(
-            self.render_accounts
-        )
-
+        self.filter.currentTextChanged.connect(self.render_accounts)
         findings.addWidget(self.filter)
         layout.addLayout(findings)
 
         self.table = QTableWidget(0, 7)
-
         self.table.setHorizontalHeaderLabels([
-            "Account",
-            "Username",
-            "Strength",
-            "Reused",
-            "Breach Status",
-            "Risk",
-            "Action",
+            "Account", "Username", "Strength", "Reused",
+            "Breach Status", "Risk", "Action",
         ])
-
         self.table.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
-
         self.table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
-
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
+        polish_table(self.table)
 
-        self.table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
-
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        widths = (140, 120, 108, 70, 112, 180, 178)
+        for column, width in enumerate(widths):
+            self.table.setColumnWidth(column, width)
+        header.setStretchLastSection(True)
         layout.addWidget(self.table, 1)
-
-        self.status = QLabel(
-            "Run a local security scan to begin."
-        )
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-
-        privacy = QLabel(
-            "Strength and reuse analysis are local. "
-            "Optional breach scanning uses HIBP hash-prefix queries."
-        )
-        privacy.setWordWrap(True)
-        privacy.setStyleSheet("color: #8b949e;")
-        layout.addWidget(privacy)
 
     def scan(self):
         if self.worker is not None:
@@ -328,7 +282,7 @@ class SecurityDashboard(QWidget):
         }
 
         for key, value in values.items():
-            self.metrics[key].setText(str(value))
+            set_metric_value(self.metrics[key], value)
 
         self.progress_bar.setValue(
             self.progress_bar.maximum()
@@ -375,9 +329,8 @@ class SecurityDashboard(QWidget):
         self.scan_button.setEnabled(True)
         self.cancel_button.setEnabled(False)
 
+        self.progress_bar.hide()
         if not self.accept_scan_results:
-            self.progress_bar.hide()
-
             if self.status.text() == "Cancelling security scan...":
                 self.status.setText(
                     "Security scan cancelled."
@@ -461,11 +414,6 @@ class SecurityDashboard(QWidget):
                 else account.breach.status.value
             )
 
-            if account.needs_rotation:
-                action = "Rotate"
-            else:
-                action = "Review"
-
             recommendation = recommend_action(account)
 
             values = (
@@ -486,6 +434,34 @@ class SecurityDashboard(QWidget):
                     account.id,
                 )
 
+                color = None
+                if column == 2:
+                    if value in ("Very Weak", "Weak"):
+                        color = DANGER
+                    elif value == "Fair":
+                        color = WARNING
+                    elif value in ("Strong", "Very Strong"):
+                        color = SUCCESS
+                    else:
+                        color = MUTED
+                elif column == 3 and value == "Yes":
+                    color = WARNING
+                elif column == 4:
+                    if value == "Compromised":
+                        color = DANGER
+                    elif value in ("Unchecked", "Unknown"):
+                        color = MUTED
+                elif column == 5:
+                    level = recommendation.risk_level.value
+                    if level in ("Critical", "High"):
+                        color = DANGER
+                    elif level == "Medium":
+                        color = WARNING
+                if color is not None:
+                    item.setForeground(QColor(color))
+                if column in (5, 6):
+                    item.setToolTip(value)
+
                 self.table.setItem(row, column, item)
 
     def clear(self):
@@ -501,7 +477,7 @@ class SecurityDashboard(QWidget):
         self.table.setRowCount(0)
 
         for value in self.metrics.values():
-            value.setText("—")
+            set_metric_value(value, "—")
 
         self.filter.setCurrentIndex(0)
 

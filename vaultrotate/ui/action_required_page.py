@@ -1,26 +1,28 @@
 from PySide6.QtCore import Qt
-
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QWidget,
-    QLabel,
-    QVBoxLayout,
-    QHBoxLayout,
-    QGridLayout,
-    QFrame,
-    QLineEdit,
+    QAbstractItemView,
     QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
-    QHeaderView,
-    QAbstractItemView,
-    QMessageBox,
+    QVBoxLayout,
+    QWidget,
 )
 
 from vaultrotate.core.action_required import (
     ActionRequiredFilter,
     ActionRequiredReport,
 )
+from vaultrotate.ui.components import metric_card, polish_table, set_metric_value
+from vaultrotate.ui.theme import DANGER, TEXT, WARNING
 
 
 class ActionRequiredPage(QWidget):
@@ -39,13 +41,11 @@ class ActionRequiredPage(QWidget):
     def _build_ui(self):
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(16)
+        layout.setContentsMargins(24, 22, 24, 20)
+        layout.setSpacing(10)
 
         heading = QLabel("Action Required")
-        heading.setStyleSheet(
-            "font-size: 26px; font-weight: bold;"
-        )
+        heading.setObjectName("heading")
 
         layout.addWidget(heading)
 
@@ -56,38 +56,42 @@ class ActionRequiredPage(QWidget):
         )
 
         description.setWordWrap(True)
+        description.setObjectName("subtitle")
         layout.addWidget(description)
 
         metrics = QGridLayout()
+        metrics.setSpacing(8)
 
         self.total_label = self._metric(
             metrics, "Awaiting action", 0, 0
         )
 
         self.two_factor_label = self._metric(
-            metrics, "2FA Required", 0, 1
+            metrics, "2FA Required", 0, 1, WARNING
         )
 
         self.human_verification_label = self._metric(
-            metrics, "Human Verification", 0, 2
+            metrics, "Human Verification", 0, 2, WARNING
         )
 
         self.recovery_label = self._metric(
-            metrics, "Recovery Required", 1, 0
+            metrics, "Recovery Required", 0, 3, DANGER
         )
 
         self.other_label = self._metric(
-            metrics, "Other Actions", 1, 1
+            metrics, "Other Actions", 1, 0
         )
 
         self.restricted_label = self._metric(
-            metrics, "Restricted Accounts", 1, 2
+            metrics, "Restricted Accounts", 1, 1
         )
 
         self.manual_only_label = self._metric(
-            metrics, "Manual Rotation Only", 2, 0
+            metrics, "Manual Rotation Only", 1, 2, span=2
         )
 
+        for column in range(4):
+            metrics.setColumnStretch(column, 1)
         layout.addLayout(metrics)
 
         controls = QHBoxLayout()
@@ -95,13 +99,19 @@ class ActionRequiredPage(QWidget):
         self.search_input = QLineEdit()
 
         self.search_input.setPlaceholderText(
-            "Search accounts, websites, categories or restrictions..."
+            "Search accounts or actions..."
         )
 
+        self.search_input.setAccessibleName("Search action queue")
         self.search_input.setClearButtonEnabled(True)
         controls.addWidget(self.search_input, 1)
 
         self.filter_combo = QComboBox()
+        self.filter_combo.setAccessibleName("Filter action queue")
+        self.filter_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.filter_combo.setMinimumContentsLength(17)
 
         for category in ActionRequiredFilter:
             self.filter_combo.addItem(
@@ -118,7 +128,15 @@ class ActionRequiredPage(QWidget):
 
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
+        self.status_label.setObjectName("statusText")
+        actions = QHBoxLayout()
+        actions.addWidget(self.status_label, 1)
+
+        self.resume_button = QPushButton("Resume Rotation")
+        self.resume_button.setObjectName("primary")
+        self.resume_button.setEnabled(False)
+        actions.addWidget(self.resume_button)
+        layout.addLayout(actions)
 
         self.table = QTableWidget()
         self.table.setColumnCount(9)
@@ -157,21 +175,17 @@ class ActionRequiredPage(QWidget):
             QHeaderView.ResizeMode.Interactive
         )
 
+        polish_table(self.table)
+        for column, width in enumerate((145, 185, 145, 170, 155, 145, 175, 145, 250)):
+            self.table.setColumnWidth(column, width)
+        # Keep account/category/action visible first; logical column indices
+        # and row IDs remain unchanged for selection, sorting and resumption.
+        for visual, logical in enumerate((0, 4, 6, 3, 1, 2, 5, 7, 8)):
+            header.moveSection(header.visualIndex(logical), visual)
+        header.setSectionsMovable(True)
         header.setStretchLastSection(True)
 
         layout.addWidget(self.table, 1)
-
-        actions = QHBoxLayout()
-        actions.addStretch()
-
-        self.resume_button = QPushButton(
-            "Resume Rotation"
-        )
-
-        self.resume_button.setEnabled(False)
-
-        actions.addWidget(self.resume_button)
-        layout.addLayout(actions)
 
         notice = QLabel(
             "Restricted accounts cannot be accessed or "
@@ -183,7 +197,13 @@ class ActionRequiredPage(QWidget):
         )
 
         notice.setWordWrap(True)
-        layout.addWidget(notice)
+        notice.setObjectName("subtitle")
+        notice_panel = QFrame()
+        notice_panel.setObjectName("notice")
+        notice_layout = QVBoxLayout(notice_panel)
+        notice_layout.setContentsMargins(12, 8, 12, 8)
+        notice_layout.addWidget(notice)
+        layout.addWidget(notice_panel)
 
         self.search_input.textChanged.connect(
             self._render
@@ -205,30 +225,11 @@ class ActionRequiredPage(QWidget):
             self._resume_selected
         )
 
-    def _metric(self, layout, title, row, column):
-
-        frame = QFrame()
-
-        frame.setFrameShape(
-            QFrame.Shape.StyledPanel
-        )
-
-        content = QVBoxLayout(frame)
-
-        caption = QLabel(title)
-        caption.setWordWrap(True)
-
-        value = QLabel("0")
-
-        value.setStyleSheet(
-            "font-size: 28px; font-weight: bold;"
-        )
-
-        content.addWidget(caption)
-        content.addWidget(value)
-
-        layout.addWidget(frame, row, column)
-
+    def _metric(self, layout, title, row, column, color=TEXT, span=1):
+        card, value = metric_card(title, "0", color)
+        card.layout().setContentsMargins(11, 7, 11, 7)
+        value.setObjectName("compactMetricValue")
+        layout.addWidget(card, row, column, 1, span)
         return value
 
     def set_service(self, service):
@@ -288,34 +289,16 @@ class ActionRequiredPage(QWidget):
         self._render()
 
     def _update_metrics(self):
-
-        self.total_label.setText(
-            str(self._report.total)
-        )
-
-        self.two_factor_label.setText(
-            str(self._report.two_factor_count)
-        )
-
-        self.human_verification_label.setText(
-            str(self._report.human_verification_count)
-        )
-
-        self.recovery_label.setText(
-            str(self._report.recovery_count)
-        )
-
-        self.other_label.setText(
-            str(self._report.other_count)
-        )
-
-        self.restricted_label.setText(
-            str(self._report.restricted_count)
-        )
-
-        self.manual_only_label.setText(
-            str(self._report.manual_only_count)
-        )
+        for label, value in (
+            (self.total_label, self._report.total),
+            (self.two_factor_label, self._report.two_factor_count),
+            (self.human_verification_label, self._report.human_verification_count),
+            (self.recovery_label, self._report.recovery_count),
+            (self.other_label, self._report.other_count),
+            (self.restricted_label, self._report.restricted_count),
+            (self.manual_only_label, self._report.manual_only_count),
+        ):
+            set_metric_value(label, value)
 
     def _selected_item(self):
 
@@ -508,6 +491,11 @@ class ActionRequiredPage(QWidget):
             for column, value in enumerate(values):
 
                 cell = QTableWidgetItem(str(value))
+                if column == 4:
+                    if item.requires_recovery or item.is_restricted:
+                        cell.setForeground(QColor(DANGER))
+                    elif item.is_two_factor or item.manual_only:
+                        cell.setForeground(QColor(WARNING))
 
                 if item.is_restricted:
 

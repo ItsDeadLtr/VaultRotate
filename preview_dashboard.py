@@ -1,20 +1,19 @@
 import sys
-
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtWidgets import QApplication
 
-from vaultrotate.storage.vault import Vault
-from vaultrotate.storage.credentials import CredentialStore
 from vaultrotate.core.models import Credential
+from vaultrotate.storage.credentials import CredentialStore
+from vaultrotate.storage.vault import Vault
 from vaultrotate.ui.security_dashboard import SecurityDashboard
-from vaultrotate.ui.theme import STYLESHEET
+from vaultrotate.ui.theme import install_theme
 
 
 def main():
     app = QApplication(sys.argv)
-    app.setStyle("Fusion")
+    install_theme(app)
 
     with TemporaryDirectory() as directory:
 
@@ -55,7 +54,6 @@ def main():
         window.setWindowTitle(
             "VaultRotate - Dashboard Preview"
         )
-        window.setStyleSheet(STYLESHEET)
         window.resize(1100, 720)
         window.show()
 

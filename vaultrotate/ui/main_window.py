@@ -1,24 +1,34 @@
-from vaultrotate.ui.action_required_page import ActionRequiredPage
-from vaultrotate.core.action_required_factory import create_action_required_service
-
-from vaultrotate.ui.security_dashboard import SecurityDashboard
+from PySide6.QtCore import QSize
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QFrame, QLabel, QPushButton,
-    QHBoxLayout, QVBoxLayout, QGridLayout, QStackedWidget,
-    QProgressBar, QButtonGroup,
+    QButtonGroup,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
 )
-from vaultrotate.ui.theme import STYLESHEET
+
+from vaultrotate.core.action_required_factory import create_action_required_service
 from vaultrotate.ui.accounts_page import AccountsPage
+from vaultrotate.ui.action_required_page import ActionRequiredPage
+from vaultrotate.ui.components import brand_header, navigation_icon
+from vaultrotate.ui.security_dashboard import SecurityDashboard
+from vaultrotate.ui.theme import STYLESHEET
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("VaultRotate by DeadLtr_ | v0.1.0")
-        self.resize(1100, 700)
+        self.resize(1200, 780)
         self.setMinimumSize(900, 600)
         self.setStyleSheet(STYLESHEET)
+
         container = QWidget()
+        container.setObjectName("workspace")
         self.setCentralWidget(container)
         root = QHBoxLayout(container)
         root.setContentsMargins(0, 0, 0, 0)
@@ -31,116 +41,118 @@ class MainWindow(QMainWindow):
         self.accounts_page = AccountsPage()
         self.pages.addWidget(self.accounts_page)
 
-        for name in ['Security', 'Rotation']:
-            self.pages.addWidget(
-                self.create_placeholder(name)
-            )
+        for name in ["Security", "Rotation"]:
+            self.pages.addWidget(self.create_placeholder(name))
 
         self.action_required_page = ActionRequiredPage()
         self.pages.addWidget(self.action_required_page)
 
-        for name in ['Activity', 'Settings']:
-            self.pages.addWidget(
-                self.create_placeholder(name)
-            )
+        for name in ["Activity", "Settings"]:
+            self.pages.addWidget(self.create_placeholder(name))
 
-        self.pages.currentChanged.connect(
-            self.refresh_current_page
-        )
+        self.pages.currentChanged.connect(self.refresh_current_page)
 
     def create_sidebar(self):
         sidebar = QFrame()
-        sidebar.setObjectName('sidebar')
-        sidebar.setFixedWidth(205)
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(218)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(16, 24, 16, 16)
-        logo = QLabel("VaultRotate\nby DeadLtr_")
-        logo.setStyleSheet('font-size: 24px; font-weight: bold; color: #22c55e;')
-        layout.addWidget(logo)
-        layout.addSpacing(25)
+        layout.setContentsMargins(14, 18, 14, 16)
+        layout.setSpacing(4)
+        layout.addLayout(brand_header(36))
+        layout.addSpacing(18)
+
         self.navigation = QButtonGroup(self)
         self.navigation.setExclusive(True)
-        for index, name in enumerate(['Dashboard', 'Accounts', 'Security', 'Rotation', 'Action Required', 'Activity', 'Settings']):
-            button = QPushButton(name)
-            button.setCheckable(True)
-            self.navigation.addButton(button, index)
-            layout.addWidget(button)
-            button.clicked.connect(lambda checked=False, i=index: self.pages.setCurrentIndex(i))
-            if index == 0:
-                button.setChecked(True)
+
+        def add_section(title, entries):
+            label = QLabel(title)
+            label.setObjectName("navSection")
+            layout.addWidget(label)
+            for index, name in entries:
+                button = QPushButton(name)
+                button.setObjectName("navButton")
+                button.setIcon(navigation_icon(name))
+                button.setIconSize(QSize(18, 18))
+                button.setCheckable(True)
+                self.navigation.addButton(button, index)
+                layout.addWidget(button)
+                button.clicked.connect(
+                    lambda checked=False, i=index: self.pages.setCurrentIndex(i)
+                )
+
+        add_section("Workspace", [
+            (0, "Dashboard"),
+            (1, "Accounts"),
+            (4, "Action Required"),
+        ])
+        layout.addSpacing(12)
+        add_section("In development", [
+            (2, "Security"),
+            (3, "Rotation"),
+            (5, "Activity"),
+            (6, "Settings"),
+        ])
+        self.navigation.button(0).setChecked(True)
         layout.addStretch()
-        status = QLabel('Local vault: Unlocked')
+
+        session = QFrame()
+        session.setObjectName("panel")
+        session_layout = QVBoxLayout(session)
+        session_layout.setContentsMargins(10, 8, 10, 8)
+        session_layout.setSpacing(6)
+        status = QLabel("Local encrypted vault")
+        status.setObjectName("subtitle")
         status.setWordWrap(True)
-        status.setStyleSheet('color: #8b949e;')
-        layout.addWidget(status)
-        layout.addWidget(QLabel('Version 0.1.0'))
+        session_layout.addWidget(status)
+
+        # The application connects this to the existing session action only
+        # after a vault has been successfully unlocked.
+        self.lock_button = QPushButton("Lock Vault")
+        self.lock_button.setEnabled(False)
+        self.lock_button.setToolTip("Lock the vault (Ctrl+Shift+L)")
+        session_layout.addWidget(self.lock_button)
+        layout.addWidget(session)
+
+        version = QLabel("Version 0.1.0")
+        version.setObjectName("navSection")
+        layout.addWidget(version)
+
+        self.project_credit = QLabel(
+            "Made with ChatGPT for Skills Studio on Handshake."
+        )
+        self.project_credit.setObjectName("projectCredit")
+        self.project_credit.setWordWrap(True)
+        layout.addWidget(self.project_credit)
         return sidebar
-
-    def create_card(self, title, value, color):
-        card = QFrame()
-        card.setObjectName('card')
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(20, 20, 20, 20)
-        label = QLabel(title)
-        label.setStyleSheet('color: #8b949e;')
-        number = QLabel(str(value))
-        number.setStyleSheet(f'font-size: 36px; font-weight: bold; color: {color};')
-        layout.addWidget(label)
-        layout.addWidget(number)
-        return card
-
-    def create_dashboard(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(30, 30, 30, 30)
-        layout.setSpacing(20)
-        heading = QLabel('Security Overview')
-        heading.setObjectName('heading')
-        subtitle = QLabel('Manage, analyze and protect your credentials.')
-        subtitle.setObjectName('subtitle')
-        layout.addWidget(heading)
-        layout.addWidget(subtitle)
-        grid = QGridLayout()
-        grid.setSpacing(15)
-        cards = [('Total Accounts', 0, '#e6edf3'), ('Compromised', 0, '#f85149'), ('Reused Passwords', 0, '#d29922'), ('Successfully Rotated', 0, '#22c55e')]
-        for index, (title, value, color) in enumerate(cards):
-            grid.addWidget(self.create_card(title, value, color), index // 2, index % 2)
-        layout.addLayout(grid)
-        progress_card = QFrame()
-        progress_card.setObjectName('card')
-        progress_layout = QVBoxLayout(progress_card)
-        progress_layout.setContentsMargins(20, 20, 20, 20)
-        progress_layout.addWidget(QLabel('Password Rotation Progress'))
-        progress = QProgressBar()
-        progress.setValue(0)
-        progress_layout.addWidget(progress)
-        progress_layout.addWidget(QLabel('No active rotation tasks'))
-        layout.addWidget(progress_card)
-        activity = QFrame()
-        activity.setObjectName('card')
-        activity_layout = QVBoxLayout(activity)
-        activity_layout.setContentsMargins(20, 20, 20, 20)
-        activity_layout.addWidget(QLabel('Recent Activity'))
-        activity_layout.addWidget(QLabel('[SYSTEM] VaultRotate initialized.'))
-        activity_layout.addWidget(QLabel('[VAULT] Awaiting secure vault setup.'))
-        layout.addWidget(activity)
-        start = QPushButton('Start Password Rotation')
-        start.setObjectName('primary')
-        start.setEnabled(False)
-        layout.addWidget(start)
-        layout.addStretch()
-        return page
 
     def create_placeholder(self, name):
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(30, 30, 30, 30)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
         heading = QLabel(name)
-        heading.setObjectName('heading')
-        description = QLabel('This module is currently under development.')
-        description.setObjectName('subtitle')
+        heading.setObjectName("heading")
         layout.addWidget(heading)
-        layout.addWidget(description)
+
+        card = QFrame()
+        card.setObjectName("panel")
+        content = QVBoxLayout(card)
+        content.setContentsMargins(20, 20, 20, 20)
+        title = QLabel("In development")
+        title.setObjectName("sectionHeading")
+        content.addWidget(title)
+        description = QLabel(
+            "This module is not available in the current version. "
+            "Use the Dashboard, Accounts or Action Required pages."
+        )
+        description.setObjectName("subtitle")
+        description.setWordWrap(True)
+        content.addWidget(description)
+        back = QPushButton("Back to Dashboard")
+        back.clicked.connect(lambda: self.pages.setCurrentIndex(0))
+        content.addWidget(back)
+        layout.addWidget(card)
         layout.addStretch()
         return page
 
@@ -159,6 +171,10 @@ class MainWindow(QMainWindow):
             )
 
     def refresh_current_page(self, index):
+        button = self.navigation.button(index)
+        if button is not None:
+            button.setChecked(True)
+
         if self.pages.widget(index) is self.action_required_page:
             if self.action_required_page._service is not None:
                 self.action_required_page.refresh()
