@@ -11,9 +11,14 @@ from vaultrotate.ui.main_window import MainWindow
 from vaultrotate.ui.session_controller import SessionController
 from vaultrotate.ui.theme import install_theme
 from vaultrotate.ui.vault_dialog import VaultDialog
+from vaultrotate.version import APP_VERSION
 
 
 def main():
+    if sys.argv[1:] == ["--self-test"]:
+        from vaultrotate.ui.package_smoke import run_smoke_test
+        return run_smoke_test()
+
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "vaultrotate" / "assets" / "vaultrotate.png")))
 
@@ -22,7 +27,7 @@ def main():
         "VaultRotate by DeadLtr_"
     )
     app.setOrganizationName("DeadLtr_")
-    app.setApplicationVersion("0.1.0")
+    app.setApplicationVersion(APP_VERSION)
     install_theme(app)
     app.setQuitOnLastWindowClosed(False)
 
