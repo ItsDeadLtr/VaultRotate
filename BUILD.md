@@ -59,3 +59,9 @@ frozen files and all applicable redistribution requirements, including the Qt
 libraries and their third-party components, before distributing releases.
 
 Do not bypass operating-system code-signing or Gatekeeper warnings.
+
+See [REDISTRIBUTION.md](REDISTRIBUTION.md) for outstanding license obligations.
+Candidate builds produce a metadata-only audit (relative file paths, hashes,
+symlink targets, installed wheel metadata), uploaded separately by the workflow
+even when executable archive upload is disabled. Review all three audits before
+approving binary distribution. A passed smoke test is not license clearance.
