@@ -13,7 +13,7 @@ from scripts.build_desktop import ROOT, inspect_bundle, platform_bundle_options,
         ("windows-x64", ["--hidden-import", "win32timezone"]),
         ("macos-arm64", ["--osx-bundle-identifier", "com.deadltr.vaultrotate"]),
         ("macos-x64", ["--osx-bundle-identifier", "com.deadltr.vaultrotate"]),
-        ("linux-x64", []),
+        ("linux-x64", ["--exclude-module", "readline"]),
     ],
 )
 def test_native_bundle_options(target, expected):
@@ -58,3 +58,9 @@ def test_linux_does_not_require_icon_conversion():
 def test_pillow_not_required_by_build():
     requirements = (ROOT / "requirements-build.txt").read_text(encoding="utf-8")
     assert "pillow" not in requirements.casefold()
+
+@pytest.mark.parametrize("name", ["libreadline.so.8", "readline.cpython-312-x86_64-linux-gnu.so"])
+def test_bundle_rejects_readline(tmp_path, name):
+    (tmp_path / name).touch()
+    with pytest.raises(RuntimeError, match="GNU Readline"):
+        inspect_bundle(tmp_path)

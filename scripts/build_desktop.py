@@ -20,6 +20,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from vaultrotate.version import APP_VERSION  # noqa: E402
+from scripts.bundle_provenance import collect_provenance  # noqa: E402
 
 
 def command(*args, capture=False, **kwargs):
@@ -51,6 +52,8 @@ def platform_bundle_options(target):
         return ["--hidden-import", "win32timezone"]
     if target.startswith("macos"):
         return ["--osx-bundle-identifier", "com.deadltr.vaultrotate"]
+    if target.startswith("linux"):
+        return ["--exclude-module", "readline"]
     return []
 
 
@@ -118,6 +121,8 @@ def inspect_bundle(bundle):
             "qt6webengine", "qtwebengine",
         )):
             raise RuntimeError(f"Unexpected unused Qt component in bundle: {relative}")
+        if path.name.lower().startswith(("libreadline", "readline.")):
+            raise RuntimeError(f"Unexpected unused GNU Readline component: {relative}")
         if path.is_symlink():
             target = os.readlink(path)
             if Path(target).is_absolute():
@@ -206,6 +211,9 @@ def build():
         for filename in ("LICENSE", "README.md", "PRIVACY.md", "SECURITY.md", "BUILD.md", "CODE_SIGNING.md", "REDISTRIBUTION.md"):
             shutil.copy2(ROOT / filename, staging / filename)
         copy_license_inventory(staging / "THIRD_PARTY_NOTICES")
+        provenance = collect_provenance(
+            work, ROOT, target, staging / "THIRD_PARTY_NOTICES" / "native"
+        )
         build_info = {
             "version": APP_VERSION,
             "source_commit": commit,
@@ -231,6 +239,7 @@ def build():
         audit = {
             "build": build_info,
             "bundle_files": bundle_files,
+            "collection_provenance": provenance,
             "installed_distributions": json.loads(
                 (staging / "THIRD_PARTY_NOTICES" / "inventory.json").read_text(encoding="utf-8")
             ),
