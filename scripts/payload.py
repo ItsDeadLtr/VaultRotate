@@ -33,7 +33,29 @@ def check_files(root, rows):
         raise ValueError("Empty source list")
 
 
+def check_runtime_source_pins(audit):
+    """Reject a source set that omits the reported Python or Qt release.
+
+    Version presence is necessary, but not sufficient for build correspondence.
+    """
+    names = {row["filename"] for row in audit["sources"]}
+    python = audit["build"]["python"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", python):
+        raise ValueError("Invalid Python runtime version")
+    if not {f"Python-{python}.tar.xz", f"Python-{python}.tgz"} & names:
+        raise ValueError(f"Missing source pin for Python {python}")
+    qt = re.match(r"Qt ([0-9]+\.[0-9]+\.[0-9]+) ", audit["build"]["qt_build"])
+    if not qt:
+        raise ValueError("Unrecognized Qt runtime build")
+    version = qt.group(1)
+    required = {f"qtbase-everywhere-src-{version}.tar.xz",
+                f"pyside-setup-everywhere-src-{version}.tar.xz"}
+    if not required <= names:
+        raise ValueError(f"Missing source pins for Qt/PySide {version}")
+
+
 def check_sources(root, audit):
+    check_runtime_source_pins(audit)
     check_files(root, audit["sources"])
     if audit["build"]["target"] == "linux-x64":
         ubuntu = root / "ubuntu"
