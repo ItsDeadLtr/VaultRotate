@@ -39,9 +39,12 @@ class NoRedirectHandler(HTTPRedirectHandler):
 
 
 def password_hash_parts(password: str):
+    """Produce the SHA-1 range-query parts required by Pwned Passwords."""
     if not isinstance(password, str):
         raise TypeError("Password must be a string.")
 
+    # Protocol-specific lookup only, not a vault KDF or password verifier.
+    # Only the five-character prefix may leave the device; no full hash is persisted.
     digest = hashlib.sha1(
         password.encode("utf-8")
     ).hexdigest().upper()

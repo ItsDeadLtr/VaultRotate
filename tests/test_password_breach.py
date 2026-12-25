@@ -167,3 +167,43 @@ def test_unicode_password():
     )
 
     assert report.status == BreachStatus.COMPROMISED
+
+
+def test_range_request_sends_prefix_only(monkeypatch):
+    from vaultrotate.security import password_breach
+
+    requests = []
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            return b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:1"
+
+    class Opener:
+        def open(self, request, timeout):
+            requests.append(request)
+            return Response()
+
+    def build(handler):
+        assert isinstance(handler, password_breach.NoRedirectHandler)
+        return Opener()
+
+    monkeypatch.setattr(password_breach, "build_opener", build)
+    check_password(DUMMY_PASSWORD)
+
+    prefix, suffix = password_hash_parts(DUMMY_PASSWORD)
+    assert len(requests) == 1
+    request = requests[0]
+    assert request.full_url == password_breach.API_URL + prefix
+    assert request.get_method() == "GET"
+    assert request.data is None
+    assert request.get_header("Add-padding") == "true"
+    assert suffix not in request.full_url
+    assert DUMMY_PASSWORD not in request.full_url

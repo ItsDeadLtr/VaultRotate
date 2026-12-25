@@ -54,23 +54,17 @@ def platform_bundle_options(target):
     return []
 
 
-def make_icon(logo, destination, target):
-    """Use the project's existing artwork for platform executable icons."""
-    from PIL import Image
-
-    if target.startswith("windows"):
-        icon = destination / "VaultRotate.ico"
-        with Image.open(logo) as image:
-            image.convert("RGBA").save(
-                icon, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
-            )
-        return icon
-    if target.startswith("macos"):
-        icon = destination / "VaultRotate.icns"
-        with Image.open(logo) as image:
-            image.convert("RGBA").resize((1024, 1024), Image.Resampling.LANCZOS).save(icon)
-        return icon
-    return None
+def platform_icon(logo, target):
+    """Use checked-in native icons; no image conversion in release builds."""
+    suffix = ".ico" if target.startswith("windows") else ".icns" if target.startswith("macos") else None
+    if suffix is None:
+        return None
+    icon = logo.with_suffix(suffix)
+    expected = b"\x00\x00\x01\x00" if suffix == ".ico" else b"icns"
+    with icon.open("rb") as file:
+        if file.read(4) != expected:
+            raise ValueError(f"Invalid native icon: {icon.name}")
+    return icon
 
 
 def copy_license_inventory(destination):
@@ -163,7 +157,7 @@ def build():
 
     with TemporaryDirectory(prefix="candidate-", dir=build_root) as temporary:
         work = Path(temporary)
-        icon = make_icon(logo, work, target)
+        icon = platform_icon(logo, target)
         args = [
             sys.executable, "-m", "PyInstaller",
             "--noconfirm", "--clean", "--noupx", "--onedir", "--windowed",
@@ -173,6 +167,7 @@ def build():
             "--specpath", str(work),
             "--add-data", f"{logo}{os.pathsep}vaultrotate/assets",
             "--collect-data", "zxcvbn",
+            "--exclude-module", "PIL",
         ]
         if icon:
             args.extend(("--icon", str(icon)))

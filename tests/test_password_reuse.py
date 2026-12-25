@@ -155,3 +155,37 @@ def test_unicode_passwords():
     ])
 
     assert report.reused_accounts == 2
+
+
+def test_fingerprints_use_fresh_key_and_are_not_returned(monkeypatch):
+    from vaultrotate.security import password_reuse
+
+    keys = iter((b"A" * 32, b"B" * 32))
+    fingerprints = []
+    original_hmac = password_reuse.hmac.new
+
+    def make_key(length):
+        assert length == 32
+        return next(keys)
+
+    def capture_hmac(key, message, digestmod):
+        result = original_hmac(key, message, digestmod)
+        fingerprints.append(result.digest())
+        return result
+
+    monkeypatch.setattr(password_reuse.secrets, "token_bytes", make_key)
+    monkeypatch.setattr(password_reuse.hmac, "new", capture_hmac)
+    accounts = [account("Mail", "Synthetic shared password"),
+                account("Gaming", "Synthetic shared password")]
+
+    first = analyze_password_reuse(accounts)
+    second = analyze_password_reuse(accounts)
+
+    assert first == second
+    assert fingerprints[0] == fingerprints[1]
+    assert fingerprints[2] == fingerprints[3]
+    assert fingerprints[0] != fingerprints[2]
+    for fingerprint in fingerprints:
+        assert fingerprint.hex() not in repr(first)
+        assert repr(fingerprint) not in repr(first)
+    assert "Synthetic shared password" not in repr(first)

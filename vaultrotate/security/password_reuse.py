@@ -43,6 +43,9 @@ class ReuseReport:
 
 
 def analyze_password_reuse(credentials) -> ReuseReport:
+    """Group equal passwords with ephemeral, per-scan keyed fingerprints."""
+    # A fresh secret key prevents linking fingerprints across scans. No
+    # password verifier or fingerprint is persisted, logged, or returned.
     key = secrets.token_bytes(32)
 
     grouped = defaultdict(list)
