@@ -51,7 +51,7 @@ def platform_bundle_options(target):
         # values, including GetFileInformationByHandle during lock validation.
         return ["--hidden-import", "win32timezone"]
     if target.startswith("macos"):
-        return ["--osx-bundle-identifier", "com.deadltr.vaultrotate"]
+        return ["--osx-bundle-identifier", "com.deadltr.vaultrotate", "--exclude-module", "readline"]
     if target.startswith("linux"):
         return ["--exclude-module", "readline"]
     return []

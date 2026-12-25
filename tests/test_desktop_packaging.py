@@ -11,8 +11,8 @@ from scripts.build_desktop import ROOT, inspect_bundle, platform_bundle_options,
     ("target", "expected"),
     [
         ("windows-x64", ["--hidden-import", "win32timezone"]),
-        ("macos-arm64", ["--osx-bundle-identifier", "com.deadltr.vaultrotate"]),
-        ("macos-x64", ["--osx-bundle-identifier", "com.deadltr.vaultrotate"]),
+        ("macos-arm64", ["--osx-bundle-identifier", "com.deadltr.vaultrotate", "--exclude-module", "readline"]),
+        ("macos-x64", ["--osx-bundle-identifier", "com.deadltr.vaultrotate", "--exclude-module", "readline"]),
         ("linux-x64", ["--exclude-module", "readline"]),
     ],
 )
