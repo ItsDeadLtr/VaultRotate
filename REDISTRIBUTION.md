@@ -27,13 +27,19 @@ for full license texts, copyright notices or corresponding source.
 | OS-specific native libraries | Map every bundled DLL, dylib, framework and shared object to its package, version, license, notices and source obligations. Linux libraries copied from the runner are not covered solely by Python wheel metadata. |
 | PyInstaller | Review bootloader exception and dependency terms; the exception does not waive other licenses. Distinguish build-only tooling from redistributed code. |
 
+## Alpha 1 findings and alpha 2 audit
+
+All three alpha 1 candidate audits at commit 72bda66deea9 reported passed smoke tests. The Linux bundle also carried unused GNU Readline, licensed under GPLv3; exclude its Python extension before freezing and reject any remaining Readline library. Qt's LGPL and other notice/source obligations remain open. The Windows bundle contains Microsoft runtime binaries whose redistribution permissions must be confirmed.
+
+Alpha 2 adds provenance from PyInstaller's collection and embedded Python-module records, maps installed distribution ownership and Debian/Ubuntu source-package versions where resolvable, and copies available native copyright notices. The collection paths are logical PyInstaller names, not necessarily identical to final macOS bundle paths. Unresolved entries, embedded third-party code, Windows runtime rights, and exact corresponding source still require review. This is not a license approval gate or a complete SBOM.
+
 ## Candidate audit
 
 1. Run the Package desktop candidates workflow on main with binary upload
    disabled, using a fresh build environment.
 2. Retrieve each metadata-only `vaultrotate-audit-…` artifact. It includes
    the commit, target, actual file paths, file hashes or symlink targets, and
-   installed wheel license metadata. It does **not** contain executable files
+   installed wheel license metadata plus collection provenance. It does **not** contain executable files
    or user vault data. The inventory is not a complete SBOM; it does not
    enumerate every component statically embedded in a binary or the PyInstaller
    Python archive.
@@ -56,3 +62,6 @@ for full license texts, copyright notices or corresponding source.
 - PyInstaller license: https://pyinstaller.org/en/stable/license.html
 - LGPLv3: https://www.gnu.org/licenses/lgpl-3.0.html
 - Python license: https://docs.python.org/3/license.html
+
+- GNU Readline: https://tiswww.case.edu/php/chet/readline/rltop.html
+- Microsoft runtime: https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files
