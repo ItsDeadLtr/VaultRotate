@@ -17,12 +17,13 @@ from vaultrotate.ui.action_required_page import ActionRequiredPage
 from vaultrotate.ui.components import brand_header, navigation_icon
 from vaultrotate.ui.security_dashboard import SecurityDashboard
 from vaultrotate.ui.theme import STYLESHEET
+from vaultrotate.version import APP_VERSION
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("VaultRotate by DeadLtr_ | v0.1.0")
+        self.setWindowTitle(f"VaultRotate by DeadLtr_ | v{APP_VERSION}")
         self.resize(1200, 780)
         self.setMinimumSize(900, 600)
         self.setStyleSheet(STYLESHEET)
@@ -114,7 +115,7 @@ class MainWindow(QMainWindow):
         session_layout.addWidget(self.lock_button)
         layout.addWidget(session)
 
-        version = QLabel("Version 0.1.0")
+        version = QLabel(f"Version {APP_VERSION}")
         version.setObjectName("navSection")
         layout.addWidget(version)
 

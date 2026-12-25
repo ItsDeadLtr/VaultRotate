@@ -1,0 +1,216 @@
+"""Build and smoke-test an unsigned native desktop candidate.
+
+Run in a clean Python 3.12 build venv from a committed Git checkout.
+This script never publishes a release or accesses an existing vault.
+"""
+
+import hashlib
+import importlib.metadata as metadata
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from vaultrotate.version import APP_VERSION  # noqa: E402
+
+
+def command(*args, capture=False, **kwargs):
+    result = subprocess.run(
+        args, cwd=ROOT, check=True, text=True, capture_output=capture, **kwargs
+    )
+    return result.stdout.strip() if capture else None
+
+
+def native_target():
+    system = {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}.get(
+        platform.system()
+    )
+    arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
+        platform.machine().lower()
+    )
+    if (system, arch) not in {
+        ("macos", "arm64"), ("macos", "x64"), ("windows", "x64"), ("linux", "x64")
+    }:
+        raise SystemExit("Unsupported native build target.")
+    return f"{system}-{arch}"
+
+
+def make_icon(logo, destination, target):
+    """Use the project's existing artwork for platform executable icons."""
+    if target.startswith("windows"):
+        icon = destination / "VaultRotate.ico"
+        with Image.open(logo) as image:
+            image.convert("RGBA").save(
+                icon, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+            )
+        return icon
+    if target.startswith("macos"):
+        icon = destination / "VaultRotate.icns"
+        with Image.open(logo) as image:
+            image.convert("RGBA").resize((1024, 1024), Image.Resampling.LANCZOS).save(icon)
+        return icon
+    return None
+
+
+def copy_license_inventory(destination):
+    """Copy wheel-provided notices for review; this is not a complete SBOM."""
+    destination.mkdir()
+    inventory = []
+    for dist in sorted(metadata.distributions(), key=lambda d: d.metadata["Name"].lower()):
+        name = dist.metadata["Name"]
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", name)
+        copied = []
+        for entry in dist.files or ():
+            entry_path = Path(entry)
+            parts = [part.lower() for part in entry_path.parts]
+            basename = entry_path.name.lower()
+            if not (
+                any(part == "licenses" for part in parts)
+                or (any(part.endswith(".dist-info") for part in parts)
+                    and basename.startswith(("license", "licence", "copying", "notice")))
+            ):
+                continue
+            source = Path(dist.locate_file(entry))
+            if not source.is_file():
+                continue
+            package_dir = destination / f"{safe_name}-{dist.version}"
+            package_dir.mkdir(exist_ok=True)
+            output = package_dir / f"{len(copied):03d}-{entry_path.name}"
+            shutil.copyfile(source, output)
+            copied.append(output.relative_to(destination).as_posix())
+        inventory.append({
+            "name": name,
+            "version": dist.version,
+            "license_expression": dist.metadata.get("License-Expression"),
+            "license_files": copied,
+        })
+    (destination / "inventory.json").write_text(
+        json.dumps(inventory, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def build():
+    if sys.version_info[:2] != (3, 12):
+        raise SystemExit("Build with Python 3.12.")
+    commit = command("git", "rev-parse", "HEAD", capture=True)
+    if command("git", "status", "--porcelain", "--untracked-files=no", capture=True):
+        raise SystemExit("Commit all tracked source changes before building.")
+
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", APP_VERSION):
+        raise SystemExit("Invalid application version.")
+    target = native_target()
+    name = f"VaultRotate-{APP_VERSION}-{target}-{commit[:12]}-candidate"
+    artifacts = ROOT / "artifacts"
+    artifacts.mkdir(exist_ok=True)
+    extension = ".zip" if target.startswith("windows") else ".tar.gz"
+    archive = artifacts / (name + extension)
+    checksum = artifacts / (archive.name + ".sha256")
+    if archive.exists() or checksum.exists():
+        raise SystemExit("Candidate already exists; move it before rebuilding.")
+
+    logo = ROOT / "vaultrotate" / "assets" / "vaultrotate.png"
+    build_root = ROOT / "build" / "desktop"
+    dist_root = ROOT / "dist" / "desktop"
+    build_root.mkdir(parents=True, exist_ok=True)
+    dist_root.mkdir(parents=True, exist_ok=True)
+
+    with TemporaryDirectory(prefix="candidate-", dir=build_root) as temporary:
+        work = Path(temporary)
+        icon = make_icon(logo, work, target)
+        args = [
+            sys.executable, "-m", "PyInstaller",
+            "--noconfirm", "--clean", "--noupx", "--onedir", "--windowed",
+            "--name", "VaultRotate",
+            "--distpath", str(dist_root),
+            "--workpath", str(work / "objects"),
+            "--specpath", str(work),
+            "--add-data", f"{logo}{os.pathsep}vaultrotate/assets",
+            "--collect-data", "zxcvbn",
+        ]
+        if icon:
+            args.extend(("--icon", str(icon)))
+        if target.startswith("macos"):
+            args.extend(("--osx-bundle-identifier", "com.deadltr.vaultrotate"))
+        args.append(str(ROOT / "main.py"))
+        command(*args)
+
+        bundle = dist_root / ("VaultRotate.app" if target.startswith("macos") else "VaultRotate")
+        executable = (
+            bundle / "Contents" / "MacOS" / "VaultRotate"
+            if target.startswith("macos")
+            else bundle / ("VaultRotate.exe" if target.startswith("windows") else "VaultRotate")
+        )
+        if not executable.is_file():
+            raise RuntimeError("Expected packaged executable was not created.")
+
+        staging = work / name
+        staging.mkdir()
+        candidate = staging / bundle.name
+        shutil.copytree(bundle, candidate, symlinks=True)
+        candidate_exe = candidate / executable.relative_to(bundle)
+        print(f"Running isolated frozen application smoke test: {target}", flush=True)
+        command(str(candidate_exe), "--self-test", timeout=120)
+
+        for filename in ("LICENSE", "README.md", "PRIVACY.md", "SECURITY.md", "BUILD.md", "CODE_SIGNING.md"):
+            shutil.copy2(ROOT / filename, staging / filename)
+        copy_license_inventory(staging / "THIRD_PARTY_NOTICES")
+        build_info = {
+            "version": APP_VERSION,
+            "source_commit": commit,
+            "target": target,
+            "platform": platform.platform(),
+            "python": platform.python_version(),
+            "pyinstaller": metadata.version("pyinstaller"),
+            "smoke_test": "passed",
+            "distribution_signature": "not verified; candidate only",
+        }
+        (staging / "build-info.json").write_text(
+            json.dumps(build_info, indent=2) + "\n", encoding="utf-8"
+        )
+        (staging / "CANDIDATE.txt").write_text(
+            "Unreleased test candidate, not a signed or notarized installer.\n"
+            "Do not rely on it as your sole password store.\n"
+            "Third-party redistribution requirements still require review.\n",
+            encoding="utf-8",
+        )
+
+        temporary_archive = work / archive.name
+        if target.startswith("windows"):
+            if any(path.is_symlink() for path in staging.rglob("*")):
+                raise RuntimeError("Unexpected symlink in Windows bundle.")
+            shutil.make_archive(
+                str(temporary_archive.with_suffix("")), "zip",
+                root_dir=work, base_dir=name,
+            )
+        else:
+            # Preserve executable permission bits and PyInstaller's symlinks.
+            with tarfile.open(temporary_archive, "w:gz", compresslevel=5, dereference=False) as tar:
+                tar.add(staging, arcname=name)
+
+        if command("git", "status", "--porcelain", "--untracked-files=no", capture=True):
+            raise RuntimeError("Tracked source changed during the build.")
+        if command("git", "rev-parse", "HEAD", capture=True) != commit:
+            raise RuntimeError("Source commit changed during the build.")
+
+        with temporary_archive.open("rb") as file:
+            digest = hashlib.file_digest(file, "sha256").hexdigest()
+        # Both files are produced only after the frozen smoke test succeeds.
+        shutil.move(temporary_archive, archive)
+        checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+
+    print(f"Build candidate: {archive}")
+    print(f"SHA-256: {digest}")
+
+
+if __name__ == "__main__":
+    build()
