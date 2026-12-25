@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from scripts.build_desktop import inspect_bundle, platform_bundle_options
+from scripts.build_desktop import ROOT, inspect_bundle, platform_bundle_options, platform_icon
 
 
 @pytest.mark.parametrize(
@@ -38,3 +38,23 @@ def test_bundle_rejects_unused_qt_components(tmp_path, filename):
     component.touch()
     with pytest.raises(RuntimeError, match="Unexpected unused Qt component"):
         inspect_bundle(tmp_path)
+
+@pytest.mark.parametrize("target,extension,signature", [
+    ("windows-x64", ".ico", b"\x00\x00\x01\x00"),
+    ("macos-arm64", ".icns", b"icns"),
+    ("macos-x64", ".icns", b"icns"),
+])
+def test_native_icons_are_preconverted(target, extension, signature):
+    logo = ROOT / "vaultrotate" / "assets" / "vaultrotate.png"
+    icon = platform_icon(logo, target)
+    assert icon == logo.with_suffix(extension)
+    assert icon.read_bytes().startswith(signature)
+
+
+def test_linux_does_not_require_icon_conversion():
+    assert platform_icon(None, "linux-x64") is None
+
+
+def test_pillow_not_required_by_build():
+    requirements = (ROOT / "requirements-build.txt").read_text(encoding="utf-8")
+    assert "pillow" not in requirements.casefold()
