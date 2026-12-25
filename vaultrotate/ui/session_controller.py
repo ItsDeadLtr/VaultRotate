@@ -43,6 +43,8 @@ class SessionController(QObject):
         )
 
         menu.addAction(self.lock_action)
+        self.window.lock_button.clicked.connect(self.lock_action.trigger)
+        self.window.lock_button.setEnabled(True)
 
         self.app.aboutToQuit.connect(self.shutdown)
 

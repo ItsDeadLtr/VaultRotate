@@ -1,22 +1,23 @@
-from vaultrotate.ui.import_dialog import ImportDialog
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
-from vaultrotate.storage.credentials import CredentialStore
 from PySide6.QtWidgets import (
-    QWidget,
-    QLabel,
-    QVBoxLayout,
+    QAbstractItemView,
     QHBoxLayout,
+    QHeaderView,
+    QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
-    QHeaderView,
-    QAbstractItemView,
+    QVBoxLayout,
+    QWidget,
 )
 
+from vaultrotate.storage.credentials import CredentialStore
 from vaultrotate.storage.inventory import list_accounts
 from vaultrotate.ui.account_dialog import AccountDialog
+from vaultrotate.ui.components import polish_table
+from vaultrotate.ui.import_dialog import ImportDialog
 
 
 class AccountsPage(QWidget):
@@ -28,8 +29,8 @@ class AccountsPage(QWidget):
         self.records = []
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(30, 30, 30, 30)
-        layout.setSpacing(15)
+        layout.setContentsMargins(24, 22, 24, 20)
+        layout.setSpacing(12)
 
         heading = QLabel("Accounts")
         heading.setObjectName("heading")
@@ -45,7 +46,9 @@ class AccountsPage(QWidget):
         toolbar = QHBoxLayout()
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search accounts...")
+        self.search.setPlaceholderText("Search by website, URL or username")
+        self.search.setAccessibleName("Search accounts")
+        self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh)
 
         toolbar.addWidget(self.search, 1)
@@ -58,15 +61,15 @@ class AccountsPage(QWidget):
         add_button = QPushButton("Add Account")
         add_button.setObjectName("primary")
         add_button.clicked.connect(self.add_account)
-        toolbar.addWidget(add_button)
-
         import_button = QPushButton("Import CSV")
         import_button.clicked.connect(self.open_import_dialog)
         toolbar.addWidget(import_button)
+        toolbar.addWidget(add_button)
 
         layout.addLayout(toolbar)
 
         self.summary = QLabel("0 accounts")
+        self.summary.setObjectName("subtitle")
         layout.addWidget(self.summary)
 
         self.table = QTableWidget()
@@ -91,19 +94,22 @@ class AccountsPage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
 
-        self.table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
+        polish_table(self.table)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(3, 125)
 
         layout.addWidget(self.table, 1)
         actions = QHBoxLayout()
         edit_button = QPushButton("Edit Account")
         edit_button.clicked.connect(self.edit_account)
         delete_button = QPushButton("Delete Account")
-        delete_button.setStyleSheet("color: #f85149;")
+        delete_button.setObjectName("danger")
         delete_button.clicked.connect(self.delete_account)
-        actions.addWidget(edit_button)
         actions.addWidget(delete_button)
+        actions.addStretch()
+        actions.addWidget(edit_button)
         layout.addLayout(actions)
 
         footer = QLabel(

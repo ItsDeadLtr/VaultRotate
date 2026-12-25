@@ -1,18 +1,18 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
+    QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
-    QPushButton,
-    QVBoxLayout,
-    QHBoxLayout,
-    QFormLayout,
     QPlainTextEdit,
+    QPushButton,
     QSpinBox,
+    QVBoxLayout,
 )
 
-from vaultrotate.core.models import Credential
 from vaultrotate.core.csv_validator import valid_url
+from vaultrotate.core.models import Credential
 from vaultrotate.security.password_generator import (
     generate_password,
 )
@@ -40,12 +40,17 @@ class AccountDialog(QDialog):
         layout.addWidget(heading)
 
         subtitle = QLabel(
-            "Create an encrypted local account record."
+            "Update your encrypted local account record."
+            if credential is not None
+            else "Create an encrypted local account record."
         )
         subtitle.setObjectName("subtitle")
         layout.addWidget(subtitle)
 
         form = QFormLayout()
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(10)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
 
         self.name = QLineEdit()
         self.name.setPlaceholderText("Example Account")
@@ -61,12 +66,14 @@ class AccountDialog(QDialog):
         )
 
         self.password = QLineEdit()
+        self.password.setAccessibleName("Account password")
         self.password.setEchoMode(
             QLineEdit.EchoMode.Password
         )
 
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Optional notes")
+        self.notes.setMinimumHeight(64)
         self.notes.setMaximumHeight(90)
 
         form.addRow("Account name", self.name)
@@ -88,6 +95,7 @@ class AccountDialog(QDialog):
         self.length = QSpinBox()
         self.length.setRange(16, 128)
         self.length.setValue(32)
+        self.length.setFixedWidth(88)
 
         generator.addWidget(QLabel("Password length"))
         generator.addWidget(self.length)
@@ -95,6 +103,7 @@ class AccountDialog(QDialog):
         generate = QPushButton("Generate Password")
         generate.clicked.connect(self.generate)
 
+        generator.addStretch()
         generator.addWidget(generate)
         layout.addLayout(generator)
 
@@ -119,6 +128,7 @@ class AccountDialog(QDialog):
         save.setObjectName("primary")
         save.clicked.connect(self.save_account)
 
+        buttons.addStretch()
         buttons.addWidget(cancel)
         buttons.addWidget(save)
 

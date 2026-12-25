@@ -1,15 +1,16 @@
-from pathlib import Path
-from PySide6.QtGui import QIcon
-from vaultrotate.ui.export_controller import ExportController
-from vaultrotate.ui.backup_controller import BackupController
 import sys
+from pathlib import Path
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog
 
-from vaultrotate.ui.main_window import MainWindow
-from vaultrotate.ui.vault_dialog import VaultDialog
-from vaultrotate.ui.session_controller import SessionController
 from vaultrotate.storage.vault import Vault
+from vaultrotate.ui.backup_controller import BackupController
+from vaultrotate.ui.export_controller import ExportController
+from vaultrotate.ui.main_window import MainWindow
+from vaultrotate.ui.session_controller import SessionController
+from vaultrotate.ui.theme import install_theme
+from vaultrotate.ui.vault_dialog import VaultDialog
 
 
 def main():
@@ -22,7 +23,7 @@ def main():
     )
     app.setOrganizationName("DeadLtr_")
     app.setApplicationVersion("0.1.0")
-    app.setStyle("Fusion")
+    install_theme(app)
     app.setQuitOnLastWindowClosed(False)
 
     vault = Vault()
