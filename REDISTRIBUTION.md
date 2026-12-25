@@ -65,3 +65,52 @@ Alpha 2 adds provenance from PyInstaller's collection and embedded Python-module
 
 - GNU Readline: https://tiswww.case.edu/php/chet/readline/rltop.html
 - Microsoft runtime: https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files
+
+## Release-review evidence update
+
+The previous alpha 2 audits at commit 8e4dd7af12dc reported passing smoke tests
+on all three targets. Linux resolved 80 binary packages to 61 distinct
+source/version pairs. Windows had 45 unresolved collection records (API-set
+DLLs, UCRT and two OpenSSL DLLs); file location, version-resource metadata
+and original binary SHA-256 now provide additional evidence rather than
+assuming that a filename grants redistribution permission.
+
+The workflow now uploads **only** audits and a text-only notice review
+artifact. There is no public candidate-upload checkbox while review is
+pending. Local builds still produce the executable archive, checksum and
+external audit for controlled testing and verification. A later release
+process must explicitly review the exact archives it distributes.
+
+New evidence:
+
+- Each collected native binary/extension records its original SHA-256 and size.
+  Windows also records a coarse source directory category and numeric file
+  and product versions when present. Those fields are not a signature,
+  proof of supplier identity, or license grant; unresolved origins remain
+  unresolved until confirmed. Python and cryptography OpenSSL versions are
+  separately reported and do not identify every OpenSSL DLL by themselves.
+- Wheel notice collection recognizes conventional notice files outside the
+  distribution metadata directory. Available Python runtime license files
+  and standard GPLv3/LGPLv3 texts are included. Missing upstream notices,
+  copyright statements and third-party component texts must still be obtained.
+- The notice-only review artifact includes hashes for exported plain UTF-8
+  texts and explicit skipped-file entries; any omitted text or non-UTF-8
+  notice needs separate review. It does not include application executables.
+- Linux exact source package/version pairs appear in `linux-sources.json`.
+  Use these versions to retrieve corresponding source from official package
+  archives. For example, on the matching Ubuntu release with source package
+  repositories configured, `apt-get source --download-only PACKAGE=VERSION`.
+  Archive and verify the exact upstream sources, distribution patches and
+  required build information, not merely this list. Older versions may
+  require official archive retrieval.
+- The external audit records the resulting candidate archive name, size and
+  SHA-256. The embedded audit omits this circular self-reference.
+
+Before distribution, verify the exact Qt/PySide6/Shiboken source and license
+coverage, including embedded components and applicable replacement/relinking
+rights. Review actual Microsoft redistributable terms for the precise runtime
+files and supported OS, rather than treating an OS directory or a version
+resource as permission. Review native Linux and Python dependency terms
+including static dependencies. Collect the necessary corresponding source
+and notices, test supported clean machines, and assess signatures and
+notarization. No audit or integrity check here grants release approval.

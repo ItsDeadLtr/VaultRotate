@@ -2,11 +2,6 @@ name: Package desktop candidates
 
 on:
   workflow_dispatch:
-    inputs:
-      upload_candidates:
-        description: Upload test archives (only after third-party redistribution review)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -50,14 +45,10 @@ jobs:
           path: artifacts/VaultRotate-*-audit.json
           if-no-files-found: error
           retention-days: 7
-      - if: inputs.upload_candidates
+      - name: Upload review-only license texts and source manifest
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: vaultrotate-candidate-${{ matrix.platform }}-${{ github.sha }}
-          path: |
-            artifacts/VaultRotate-*.zip
-            artifacts/VaultRotate-*.tar.gz
-            artifacts/VaultRotate-*.sha256
+          name: vaultrotate-notices-${{ matrix.platform }}-${{ github.sha }}
+          path: artifacts/VaultRotate-*-review/
           if-no-files-found: error
-          compression-level: 0
           retention-days: 7
