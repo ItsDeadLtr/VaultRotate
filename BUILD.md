@@ -73,7 +73,7 @@ Use the external audit (not the copy embedded inside the archive), checksum
 and exact local archive produced by the same build:
 
 ```sh
-python scripts/verify_candidate.py PATH_TO_ARCHIVE PATH_TO_AUDIT_JSON PATH_TO_SHA256
+python scripts/verify_candidate.py PATH_TO_ARCHIVE PATH_TO_AUDIT_JSON PATH_TO_SHA256 --sources PRIVATE_SOURCE_DIRECTORY
 ```
 
 This verifies the archive bytes against the audit and checksum. It does not
@@ -81,3 +81,30 @@ authenticate the publisher, prove license clearance, or substitute for
 platform signing. The workflow also exports a review-only license text
 manifest, available Python runtime notices and an exact Linux source package
 list. See REDISTRIBUTION.md for the remaining release gates.
+
+### Private staging and library replacement
+
+Use Python 3.12 in a fresh environment with both requirements files. Run
+`python -m scripts.fetch_sources PRIVATE_SOURCE_DIRECTORY` outside the
+distribution workflow, from the repository root. This checks the upstream
+review set. On Ubuntu 24.04 x64 enable matching official deb-src entries
+with the Ubuntu archive keyring and refresh signed indexes. In a new private
+directory run `python scripts/collect_ubuntu_sources.py FINAL_AUDIT PRIVATE_SOURCE_DIRECTORY/ubuntu --download`.
+Keep signed index evidence and build recipes. Investigate any missing exact
+version through Ubuntu or Launchpad before proceeding. Never substitute a
+different version or trust an unauthenticated DSC. Run the verifier above.
+Stage only cleared corresponding sources, including patches and build scripts,
+next to the matching binary with durable access and explicit URLs in its notices.
+
+For a private test, copy the complete extracted candidate. Locate dynamic
+libraries using bundle_files in bundle-audit.json. On Windows or Linux replace
+the matching files below VaultRotate/_internal, preserving plugin directories
+and symlinks. On macOS use VaultRotate.app/Contents/Frameworks, preserving
+install names, architecture, framework links and compatible Python/Qt ABI.
+Use compatible builds from the reviewed sources. Changes invalidate the
+original signature and checksum. For a locally built test copy sign modified
+Mach-O objects and enclosing frameworks inside out, then sign the app with
+`codesign --force --sign - VaultRotate.app`. Verify with
+`codesign --verify --deep --strict VaultRotate.app`. This is local ad-hoc
+signing only. Never disable OS protections. Run the copied executable with
+`--self-test` and repeat interactive checks with synthetic data.

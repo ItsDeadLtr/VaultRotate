@@ -2,6 +2,8 @@
 
 import os
 import secrets
+import shutil
+import ssl
 import sys
 import traceback
 from pathlib import Path
@@ -12,6 +14,8 @@ from PySide6.QtWidgets import QApplication
 
 from vaultrotate.core.models import Credential
 from vaultrotate.security.password_strength import analyze_password
+from vaultrotate.security.security_analysis import analyze_vault
+from vaultrotate.storage.exporter import export_credentials
 from vaultrotate.storage.backup import backup_vault
 from vaultrotate.storage.backup_verifier import verify_backup
 from vaultrotate.storage.credentials import CredentialStore
@@ -82,6 +86,25 @@ def run_smoke_test():
                 report = verify_backup(backup_path, master)
                 require(report.valid and report.credentials == 1, "Backup verification failed")
 
+                progress("Checking restored copy, local scan and private export")
+                restored = Vault(path / "restored.db")
+                shutil.copyfile(backup_path, restored.path)
+                try:
+                    require(restored.unlock(master), "Restored vault unavailable")
+                    require(analyze_vault(restored, include_breach=False).total_accounts == 1,
+                            "Local scan failed")
+                    require(export_credentials(restored, path / "synthetic.csv").exported == 1,
+                            "Export failed")
+                finally:
+                    restored.lock()
+                vault.lock()
+                vault = Vault(path / "test.db")
+                require(vault.unlock(master), "Reopen failed")
+                progress("Checking offline TLS initialization")
+                context = ssl.create_default_context()
+                require(context.get_ciphers(), "No TLS ciphers")
+                from PySide6.QtNetwork import QSslSocket
+                require(QSslSocket.supportsSsl(), "No Qt TLS backend")
                 progress("Checking desktop UI")
                 window = MainWindow()
                 window.accounts_page.set_vault(vault)
