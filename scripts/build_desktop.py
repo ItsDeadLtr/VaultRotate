@@ -159,7 +159,17 @@ def build():
         shutil.copytree(bundle, candidate, symlinks=True)
         candidate_exe = candidate / executable.relative_to(bundle)
         print(f"Running isolated frozen application smoke test: {target}", flush=True)
-        command(str(candidate_exe), "--self-test", timeout=120)
+        smoke_log = work / "smoke-test.log"
+        smoke_env = {**os.environ, "VAULTROTATE_SMOKE_LOG": str(smoke_log)}
+        try:
+            command(str(candidate_exe), "--self-test", timeout=120, env=smoke_env)
+        finally:
+            print("Frozen application smoke test diagnostics:", flush=True)
+            if smoke_log.is_file():
+                print(smoke_log.read_text(encoding="utf-8", errors="replace"), flush=True)
+            else:
+                print("No diagnostic log was created; the executable may have "
+                      "failed before entering the smoke test.", flush=True)
 
         for filename in ("LICENSE", "README.md", "PRIVACY.md", "SECURITY.md", "BUILD.md", "CODE_SIGNING.md"):
             shutil.copy2(ROOT / filename, staging / filename)
