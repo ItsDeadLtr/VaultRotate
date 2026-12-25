@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   package:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/alpha2-release-completion'
     name: Package ${{ matrix.platform }}
     strategy:
       fail-fast: false
