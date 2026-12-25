@@ -27,7 +27,13 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def progress(stage):
+    if sys.stdout is not None:
+        print(f"[smoke] {stage}", flush=True)
+
+
 def run_smoke_test():
+    progress("Initializing Qt")
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     app = QApplication([sys.argv[0]])
     app.setApplicationName("VaultRotate")
@@ -36,6 +42,7 @@ def run_smoke_test():
     window = None
 
     try:
+        progress("Checking bundled artwork")
         logo = Path(__file__).resolve().parents[1] / "assets" / "vaultrotate.png"
         require(not QPixmap(str(logo)).isNull(), "Bundled logo is missing")
         master = secrets.token_urlsafe(32)
@@ -44,6 +51,7 @@ def run_smoke_test():
             path = Path(directory)
             vault = Vault(path / "test.db")
             try:
+                progress("Creating synthetic encrypted vault")
                 vault.create(master)
                 store = CredentialStore(vault)
                 account_id = store.add(Credential(
@@ -53,6 +61,7 @@ def run_smoke_test():
                     password=password,
                 ))
 
+                progress("Checking credential round trip and password analysis")
                 vault.lock()
                 require(vault.unlock(master), "Vault unlock failed")
                 record = store.get(account_id)
@@ -64,13 +73,16 @@ def run_smoke_test():
                     analyze_password(password).length == len(password),
                     "Password analyzer failed",
                 )
+                progress("Checking native rotation lock")
                 with rotation_execution_lock(vault.path, vault=vault) as lease:
                     lease.require_owner(vault.path, vault=vault)
 
+                progress("Checking encrypted backup and verification")
                 backup_path = backup_vault(vault, path / "test-backup.vault")
                 report = verify_backup(backup_path, master)
                 require(report.valid and report.credentials == 1, "Backup verification failed")
 
+                progress("Checking desktop UI")
                 window = MainWindow()
                 window.accounts_page.set_vault(vault)
                 window.security_dashboard.set_vault(vault)
@@ -88,12 +100,14 @@ def run_smoke_test():
                 )
                 require(APP_VERSION in window.windowTitle(), "Incorrect version")
             finally:
+                progress("Cleaning up synthetic vault and UI")
                 if window is not None:
                     window.accounts_page.clear()
                     window.security_dashboard.clear()
                     window.action_required_page.clear()
                     window.close()
                 vault.lock()
+        progress("All smoke checks passed")
         return 0
     except Exception:
         if sys.stderr is not None:
