@@ -103,11 +103,37 @@ def copy_license_inventory(destination):
             "name": name,
             "version": dist.version,
             "license_expression": dist.metadata.get("License-Expression"),
+            "license_metadata": dist.metadata.get("License"),
+            "license_classifiers": [c for c in dist.metadata.get_all("Classifier", [])
+                                    if c.startswith("License ::")],
             "license_files": copied,
         })
     (destination / "inventory.json").write_text(
         json.dumps(inventory, indent=2) + "\n", encoding="utf-8"
     )
+
+
+def inspect_bundle(bundle):
+    """Record the real frozen contents, not just installed Python wheels."""
+    files = []
+    for path in sorted(bundle.rglob("*")):
+        relative = path.relative_to(bundle).as_posix()
+        lower = "/" + relative.lower()
+        if any(fragment in lower for fragment in (
+            "virtualkeyboard", "qt6pdf", "qtpdf", "/qpdf.", "/libqpdf.",
+            "qt6webengine", "qtwebengine",
+        )):
+            raise RuntimeError(f"Unexpected unused Qt component in bundle: {relative}")
+        if path.is_symlink():
+            target = os.readlink(path)
+            if Path(target).is_absolute():
+                raise RuntimeError(f"Unexpected absolute bundle symlink: {relative}")
+            files.append({"path": relative, "symlink": target})
+        elif path.is_file():
+            with path.open("rb") as file:
+                digest = hashlib.file_digest(file, "sha256").hexdigest()
+            files.append({"path": relative, "size": path.stat().st_size, "sha256": digest})
+    return files
 
 
 def build():
@@ -167,6 +193,7 @@ def build():
         staging.mkdir()
         candidate = staging / bundle.name
         shutil.copytree(bundle, candidate, symlinks=True)
+        bundle_files = inspect_bundle(candidate)
         candidate_exe = candidate / executable.relative_to(bundle)
         print(f"Running isolated frozen application smoke test: {target}", flush=True)
         smoke_log = work / "smoke-test.log"
@@ -181,7 +208,7 @@ def build():
                 print("No diagnostic log was created; the executable may have "
                       "failed before entering the smoke test.", flush=True)
 
-        for filename in ("LICENSE", "README.md", "PRIVACY.md", "SECURITY.md", "BUILD.md", "CODE_SIGNING.md"):
+        for filename in ("LICENSE", "README.md", "PRIVACY.md", "SECURITY.md", "BUILD.md", "CODE_SIGNING.md", "REDISTRIBUTION.md"):
             shutil.copy2(ROOT / filename, staging / filename)
         copy_license_inventory(staging / "THIRD_PARTY_NOTICES")
         build_info = {
@@ -203,6 +230,18 @@ def build():
             "Third-party redistribution requirements still require review.\n",
             encoding="utf-8",
         )
+
+        # Audit metadata is safe to share for review before binary upload.
+        # It contains only relative bundle paths, hashes and wheel metadata.
+        audit = {
+            "build": build_info,
+            "bundle_files": bundle_files,
+            "installed_distributions": json.loads(
+                (staging / "THIRD_PARTY_NOTICES" / "inventory.json").read_text(encoding="utf-8")
+            ),
+        }
+        audit_json = json.dumps(audit, indent=2) + "\n"
+        (staging / "bundle-audit.json").write_text(audit_json, encoding="utf-8")
 
         temporary_archive = work / archive.name
         if target.startswith("windows"):
@@ -227,6 +266,7 @@ def build():
         # Both files are produced only after the frozen smoke test succeeds.
         shutil.move(temporary_archive, archive)
         checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+        (artifacts / (name + "-audit.json")).write_text(audit_json, encoding="utf-8")
 
     print(f"Build candidate: {archive}")
     print(f"SHA-256: {digest}")
