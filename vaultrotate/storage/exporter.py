@@ -1,12 +1,11 @@
 import csv
 import os
-import tempfile
-
-from pathlib import Path
 from dataclasses import dataclass
+from pathlib import Path
 
-from vaultrotate.storage.inventory import list_accounts
 from vaultrotate.storage.credentials import CredentialStore
+from vaultrotate.storage.inventory import list_accounts
+from vaultrotate.storage.private_temporary import create_private_temporary
 
 
 @dataclass(frozen=True)
@@ -34,12 +33,9 @@ def export_credentials(vault, destination):
 
     store = CredentialStore(vault)
 
-    fd, filename = tempfile.mkstemp(
-        prefix=".vaultrotate-export-",
-        dir=destination.parent,
+    fd, temporary = create_private_temporary(
+        destination.parent, ".vaultrotate-export-"
     )
-
-    temporary = Path(filename)
     exported = 0
 
     try:
@@ -93,8 +89,6 @@ def export_credentials(vault, destination):
 
             file.flush()
             os.fsync(file.fileno())
-
-        temporary.chmod(0o600)
 
         if not vault.is_unlocked:
             raise PermissionError("The vault is locked.")

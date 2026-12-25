@@ -81,3 +81,14 @@ def test_no_plaintext_master_password(vault):
     assert MASTER_PASSWORD.encode() not in (
         vault.path.read_bytes()
     )
+
+
+def test_unlock_releases_database_handles(vault):
+    vault.create(MASTER_PASSWORD)
+    vault.lock()
+    assert vault.unlock(MASTER_PASSWORD)
+
+    renamed = vault.path.with_suffix(".renamed")
+    vault.path.rename(renamed)
+    renamed.rename(vault.path)
+    assert vault.is_initialized

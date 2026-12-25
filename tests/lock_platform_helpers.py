@@ -36,3 +36,32 @@ def make_symlink(path, target):
         if os.name == "nt" and getattr(error, "winerror", None) == 1314:
             pytest.skip("Windows runner lacks symlink creation privilege.")
         raise
+
+
+def assert_private_file_permissions(path):
+    if os.name != "nt":
+        import stat
+
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        return
+
+    import win32security
+
+    from vaultrotate.storage.windows_rotation_lock import current_user_sid
+
+    descriptor = win32security.GetNamedSecurityInfo(
+        str(path),
+        win32security.SE_FILE_OBJECT,
+        win32security.OWNER_SECURITY_INFORMATION
+        | win32security.DACL_SECURITY_INFORMATION,
+    )
+    sid = win32security.ConvertSidToStringSid(current_user_sid())
+    assert win32security.ConvertSidToStringSid(
+        descriptor.GetSecurityDescriptorOwner()
+    ) == sid
+    assert descriptor.GetSecurityDescriptorControl()[0] & 0x1000
+    dacl = descriptor.GetSecurityDescriptorDacl()
+    assert dacl.GetAceCount() == 1
+    header, mask, trustee = dacl.GetAce(0)
+    assert (header, mask) == ((0, 0), 0x001F01FF)
+    assert win32security.ConvertSidToStringSid(trustee) == sid

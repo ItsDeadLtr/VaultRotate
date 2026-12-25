@@ -1,10 +1,10 @@
 import pytest
+from lock_platform_helpers import assert_private_file_permissions
 
-from vaultrotate.storage.vault import Vault
+from vaultrotate.core.models import Credential
 from vaultrotate.storage.backup import backup_vault
 from vaultrotate.storage.credentials import CredentialStore
-from vaultrotate.core.models import Credential
-
+from vaultrotate.storage.vault import Vault
 
 PASSWORD = "Dummy-Backup-Master-Password!"
 
@@ -94,3 +94,23 @@ def test_backup_remains_encrypted(vault, tmp_path):
     assert b"Dummy-Backup-Test-123!" not in (
         destination.read_bytes()
     )
+
+
+
+def test_backup_permissions(vault, tmp_path):
+    destination = tmp_path / "backup.vault"
+    backup_vault(vault, destination)
+    assert_private_file_permissions(destination)
+
+
+def test_backup_flush_failure_does_not_publish(vault, tmp_path, monkeypatch):
+    destination = tmp_path / "backup.vault"
+
+    def fail_flush(fd):
+        raise OSError("Simulated flush failure")
+
+    monkeypatch.setattr("vaultrotate.storage.backup.os.fsync", fail_flush)
+    with pytest.raises(OSError, match="Simulated flush failure"):
+        backup_vault(vault, destination)
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".vaultrotate-*"))

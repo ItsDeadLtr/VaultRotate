@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from platformdirs import user_data_dir
@@ -19,7 +20,7 @@ def get_database_path() -> Path:
 
 
 def initialize_database(path: Path) -> None:
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.executescript("""
             CREATE TABLE IF NOT EXISTS metadata (
                 name TEXT PRIMARY KEY,

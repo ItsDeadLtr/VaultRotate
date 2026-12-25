@@ -1,17 +1,16 @@
 import sqlite3
-
+from contextlib import closing
 from pathlib import Path
 from threading import RLock
 
 from cryptography.exceptions import InvalidTag
 
 from vaultrotate.security.encryption import (
-    generate_salt,
+    decrypt,
     derive_key,
     encrypt,
-    decrypt,
+    generate_salt,
 )
-
 from vaultrotate.storage.database import (
     get_database_path,
     initialize_database,
@@ -69,7 +68,7 @@ class Vault:
     @property
     def is_initialized(self) -> bool:
 
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
 
             result = connection.execute(
                 "SELECT value FROM metadata "
@@ -101,7 +100,7 @@ class Vault:
                 self.AAD,
             )
 
-            with sqlite3.connect(self.path) as connection:
+            with closing(sqlite3.connect(self.path)) as connection, connection:
 
                 connection.executemany(
                     "INSERT INTO metadata (name, value) "
@@ -124,7 +123,7 @@ class Vault:
             if not self.is_initialized:
                 return False
 
-            with sqlite3.connect(self.path) as connection:
+            with closing(sqlite3.connect(self.path)) as connection, connection:
 
                 metadata = dict(
                     connection.execute(

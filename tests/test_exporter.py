@@ -1,15 +1,14 @@
 import csv
-import stat
 
 import pytest
+from lock_platform_helpers import assert_private_file_permissions
 
-from vaultrotate.core.models import Credential
 from vaultrotate.core.csv_parser import parse_csv
-from vaultrotate.storage.vault import Vault
+from vaultrotate.core.models import Credential
 from vaultrotate.storage.credentials import CredentialStore
 from vaultrotate.storage.exporter import export_credentials
 from vaultrotate.storage.importer import import_credentials
-
+from vaultrotate.storage.vault import Vault
 
 MASTER_PASSWORD = "Dummy-Export-Master-Password!"
 
@@ -140,11 +139,7 @@ def test_export_permissions(vault, tmp_path):
     destination = tmp_path / "export.csv"
     export_credentials(vault, destination)
 
-    permissions = stat.S_IMODE(
-        destination.stat().st_mode
-    )
-
-    assert permissions == 0o600
+    assert_private_file_permissions(destination)
 
 
 def test_export_import_roundtrip(vault, tmp_path):
@@ -171,3 +166,18 @@ def test_export_import_roundtrip(vault, tmp_path):
     assert credential.username == original.username
     assert credential.password == original.password
     assert credential.notes == original.notes
+
+
+
+def test_export_flush_failure_does_not_publish(vault, tmp_path, monkeypatch):
+    add_account(vault)
+    destination = tmp_path / "export.csv"
+
+    def fail_flush(fd):
+        raise OSError("Simulated flush failure")
+
+    monkeypatch.setattr("vaultrotate.storage.exporter.os.fsync", fail_flush)
+    with pytest.raises(OSError, match="Simulated flush failure"):
+        export_credentials(vault, destination)
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".vaultrotate-export-*"))
