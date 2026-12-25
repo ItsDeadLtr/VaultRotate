@@ -126,8 +126,9 @@ class ReleaseReviewTests(unittest.TestCase):
         checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
         return archive, audit, checksum
 
-    def test_verify_candidate_accepts_exact_archive(self):
-        self.assertEqual(verify_candidate(*self.make_candidate())["smoke_test"], "passed")
+    def test_verify_candidate_rejects_opaque_bytes_even_with_valid_checksum(self):
+        with self.assertRaises((KeyError, ValueError)):
+            verify_candidate(*self.make_candidate())
 
     def test_verify_candidate_rejects_same_size_tampering(self):
         archive, audit, checksum = self.make_candidate()

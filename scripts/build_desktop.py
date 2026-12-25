@@ -20,6 +20,8 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from vaultrotate.version import APP_VERSION  # noqa: E402
+from scripts.payload import verify_payload  # noqa: E402
+from scripts.windows_bundle import filter_windows  # noqa: E402
 from scripts.bundle_provenance import collect_provenance  # noqa: E402
 from scripts.release_review import (  # noqa: E402
     copy_python_notices, export_notice_review, is_notice_path,
@@ -177,7 +179,14 @@ def build():
             args.extend(("--icon", str(icon)))
         args.extend(platform_bundle_options(target))
         args.append(str(ROOT / "main.py"))
-        command(*args)
+        env = os.environ.copy()
+        if target.startswith("windows"):
+            system = Path(env["SystemRoot"])
+            env["PATH"] = os.pathsep.join(map(str, [
+                Path(sys.executable).parent, Path(sys.base_prefix) / "DLLs",
+                system / "System32", system,
+            ]))
+        command(*args, env=env)
 
         bundle = dist_root / ("VaultRotate.app" if target.startswith("macos") else "VaultRotate")
         executable = (
@@ -190,13 +199,20 @@ def build():
 
         staging = work / name
         staging.mkdir()
+        notices = staging / "THIRD_PARTY_NOTICES"
+        copy_license_inventory(notices)
+        provenance = collect_provenance(work, ROOT, target, notices / "native")
+        excluded = []
+        if target.startswith("windows"):
+            provenance, excluded = filter_windows(bundle, provenance)
+            env["PATH"] = os.pathsep.join(map(str, [system / "System32", system]))
         candidate = staging / bundle.name
         shutil.copytree(bundle, candidate, symlinks=True)
         bundle_files = inspect_bundle(candidate)
         candidate_exe = candidate / executable.relative_to(bundle)
         print(f"Running isolated frozen application smoke test: {target}", flush=True)
         smoke_log = work / "smoke-test.log"
-        smoke_env = {**os.environ, "VAULTROTATE_SMOKE_LOG": str(smoke_log)}
+        smoke_env = {**env, "VAULTROTATE_SMOKE_LOG": str(smoke_log)}
         try:
             command(str(candidate_exe), "--self-test", timeout=120, env=smoke_env)
         finally:
@@ -209,11 +225,9 @@ def build():
 
         for filename in ("LICENSE", "README.md", "PRIVACY.md", "SECURITY.md", "BUILD.md", "CODE_SIGNING.md", "REDISTRIBUTION.md"):
             shutil.copy2(ROOT / filename, staging / filename)
-        notices = staging / "THIRD_PARTY_NOTICES"
-        copy_license_inventory(notices)
         shutil.copytree(ROOT / "third_party" / "license-texts", notices / "license-texts")
         python_notices = copy_python_notices(notices / "python-runtime")
-        provenance = collect_provenance(work, ROOT, target, notices / "native")
+        shutil.copytree(ROOT / "third_party" / "upstream", notices / "upstream")
         review = work / (name + "-review")
         notice_manifest = export_notice_review(notices, review)
         source_manifest = linux_source_manifest(provenance)
@@ -228,6 +242,9 @@ def build():
             "smoke_test": "passed",
             "distribution_signature": "not verified; candidate only",
             "runtime_versions": runtime_versions(),
+            "qt_build": command(sys.executable, "-c",
+                                "from PySide6.QtCore import QLibraryInfo; print(QLibraryInfo.build())",
+                                capture=True),
             "python_license_files": python_notices,
         }
         (staging / "build-info.json").write_text(
@@ -246,6 +263,9 @@ def build():
             "build": build_info,
             "bundle_files": bundle_files,
             "collection_provenance": provenance,
+            "excluded_collection": excluded,
+            "sources": json.loads((notices / "upstream/sources.json").read_bytes()),
+            "documents": [item for item in inspect_bundle(staging) if "/" not in item["path"]],
             "notice_review": notice_manifest,
             "linux_source_manifest": source_manifest,
             "installed_distributions": json.loads(
@@ -275,6 +295,7 @@ def build():
 
         with temporary_archive.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
+        verify_payload(temporary_archive, audit)
         # Both files are produced only after the frozen smoke test succeeds.
         shutil.move(temporary_archive, archive)
         checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
