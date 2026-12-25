@@ -122,3 +122,29 @@ x64 extract the tarball preserving permissions and links, then launch
 VaultRotate/VaultRotate. On Apple Silicon use the complete VaultRotate.app
 from the extracted tarball. These instructions are for approved test builds.
 Keep notices and documentation with the application.
+
+
+### No-cost Apple Silicon source setup
+
+Use native Python 3.12.16 or a newer 3.12 security release from a trusted
+provider, and a fresh source checkout. Run:
+
+```sh
+bash scripts/setup_macos_source.sh
+```
+
+The installer refuses to replace an existing environment, requires wheels
+rather than source builds, uses exact version pins from requirements.txt and
+checks the synthetic vault smoke test before printing the launch command.
+These are version pins, not a complete hash-locked wheel set or proof of
+dependency authenticity. No system-wide installation or paid signing is
+performed. The script does not automatically open your normal vault.
+Use a separate macOS test account for interactive testing. This is a
+development path only until the applicable security advisory review is complete.
+
+The exact Python 3.12.10 source archive is now listed alongside 3.12.16 for
+historical CI candidates. Fetch from python.org with the existing source
+collector and verify the publisher signature separately. The 3.12.10 size
+was checked against the Python.org download index and SHA-256 against the
+Buildroot 2025.02.x Python package hash record. This pin does not authorize
+shipping an outdated runtime or establish the corresponding build recipe.

@@ -243,3 +243,6 @@ auth_state.json
 # Windows filesystem metadata
 Thumbs.db
 Desktop.ini
+
+# Isolated local source-install test environment
+.venv-source/

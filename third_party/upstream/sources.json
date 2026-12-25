@@ -1,5 +1,11 @@
 [
   {
+    "filename": "Python-3.12.10.tar.xz",
+    "url": "https://www.python.org/ftp/python/3.12.10/Python-3.12.10.tar.xz",
+    "size": 20520960,
+    "sha256": "07ab697474595e06f06647417d3c7fa97ded07afc1a7e4454c5639919b46eaea"
+  },
+  {
     "filename": "Python-3.12.16.tar.xz",
     "url": "https://www.python.org/ftp/python/3.12.16/Python-3.12.16.tar.xz",
     "size": 20839652,
