@@ -17,8 +17,6 @@ import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PIL import Image
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from vaultrotate.version import APP_VERSION  # noqa: E402
@@ -45,8 +43,21 @@ def native_target():
     return f"{system}-{arch}"
 
 
+def platform_bundle_options(target):
+    """Extra PyInstaller options for native platform dependencies."""
+    if target.startswith("windows"):
+        # pywin32 loads this module at runtime when converting FILETIME
+        # values, including GetFileInformationByHandle during lock validation.
+        return ["--hidden-import", "win32timezone"]
+    if target.startswith("macos"):
+        return ["--osx-bundle-identifier", "com.deadltr.vaultrotate"]
+    return []
+
+
 def make_icon(logo, destination, target):
     """Use the project's existing artwork for platform executable icons."""
+    from PIL import Image
+
     if target.startswith("windows"):
         icon = destination / "VaultRotate.ico"
         with Image.open(logo) as image:
@@ -139,8 +150,7 @@ def build():
         ]
         if icon:
             args.extend(("--icon", str(icon)))
-        if target.startswith("macos"):
-            args.extend(("--osx-bundle-identifier", "com.deadltr.vaultrotate"))
+        args.extend(platform_bundle_options(target))
         args.append(str(ROOT / "main.py"))
         command(*args)
 
