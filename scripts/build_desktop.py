@@ -181,7 +181,7 @@ def build():
         args.append(str(ROOT / "main.py"))
         env = os.environ.copy()
         if target.startswith("windows"):
-            system = Path(env["SystemRoot"])
+            system = Path(os.environ["SystemRoot"])
             env["PATH"] = os.pathsep.join(map(str, [
                 Path(sys.executable).parent, Path(sys.base_prefix) / "DLLs",
                 system / "System32", system,
