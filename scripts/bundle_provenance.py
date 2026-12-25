@@ -13,6 +13,8 @@ import sys
 import sysconfig
 from pathlib import Path
 
+from scripts.release_review import native_evidence
+
 
 def read_toc(path, index=0):
     data = ast.literal_eval(path.read_text(encoding="utf-8"))
@@ -118,6 +120,7 @@ def collect_provenance(work, root, target, notices):
     notices.mkdir(parents=True, exist_ok=True)
     owners = wheel_owners()
     cache = {}
+    native_cache = {}
     toc_root = work / "objects" / "VaultRotate"
     records = []
     for filename, index, collection in (
@@ -133,11 +136,16 @@ def collect_provenance(work, root, target, notices):
             # Expose only names relative to the collection, not host paths.
             if Path(destination).is_absolute() or ".." in Path(destination).parts:
                 raise ValueError("Unexpected absolute or escaping collection destination")
-            records.append({
+            record = {
                 "collection": collection,
                 "destination": destination.replace(os.sep, "/"),
                 "type": kind,
                 "source_filename": path.name,
                 "origin": cache[path],
-            })
+            }
+            if kind in {"BINARY", "EXTENSION"}:
+                if path not in native_cache:
+                    native_cache[path] = native_evidence(path, target)
+                record["native_evidence"] = native_cache[path]
+            records.append(record)
     return records

@@ -45,11 +45,11 @@ build is in `dist/desktop/`.
 
 After merging the recipe, the repository owner can run **Package desktop
 candidates** manually from `main` in GitHub Actions. The workflow uses pinned
-Actions with read-only repository access and builds and smoke-tests candidates without uploading them by default.
-Only select `upload_candidates` after reviewing applicable third-party
-redistribution requirements, because artifacts of a public repository may be
-accessible publicly. Uploaded candidates are short-lived, not release assets. Each successful archive contains
-`build-info.json` and a sibling checksum. Do not publish these as official
+Actions with read-only repository access and builds and smoke-tests candidates.
+It uploads only the audit and notice-review evidence, not executable archives:
+artifacts of a public repository may be accessible publicly. Each successful
+local candidate archive contains `build-info.json` and has a sibling checksum.
+Do not publish these as official
 installers until interactive target-platform testing, dependency-license
 review, release checks and applicable signing/notarization are complete.
 
@@ -65,3 +65,19 @@ Candidate builds produce a metadata-only audit (relative file paths, hashes,
 symlink targets, installed wheel metadata), uploaded separately by the workflow
 even when executable archive upload is disabled. Review all three audits before
 approving binary distribution. A passed smoke test is not license clearance.
+
+
+### Verify a local candidate before any release
+
+Use the external audit (not the copy embedded inside the archive), checksum
+and exact local archive produced by the same build:
+
+```sh
+python scripts/verify_candidate.py PATH_TO_ARCHIVE PATH_TO_AUDIT_JSON PATH_TO_SHA256
+```
+
+This verifies the archive bytes against the audit and checksum. It does not
+authenticate the publisher, prove license clearance, or substitute for
+platform signing. The workflow also exports a review-only license text
+manifest, available Python runtime notices and an exact Linux source package
+list. See REDISTRIBUTION.md for the remaining release gates.

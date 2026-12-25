@@ -21,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from vaultrotate.version import APP_VERSION  # noqa: E402
 from scripts.bundle_provenance import collect_provenance  # noqa: E402
+from scripts.release_review import (  # noqa: E402
+    copy_python_notices, export_notice_review, is_notice_path,
+    linux_source_manifest, runtime_versions, write_json,
+)
 
 
 def command(*args, capture=False, **kwargs):
@@ -78,18 +82,13 @@ def copy_license_inventory(destination):
         name = dist.metadata["Name"]
         safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", name)
         copied = []
+        distribution_root = Path(dist.locate_file("")).resolve()
         for entry in dist.files or ():
             entry_path = Path(entry)
-            parts = [part.lower() for part in entry_path.parts]
-            basename = entry_path.name.lower()
-            if not (
-                any(part == "licenses" for part in parts)
-                or (any(part.endswith(".dist-info") for part in parts)
-                    and basename.startswith(("license", "licence", "copying", "notice")))
-            ):
+            if not is_notice_path(entry_path):
                 continue
             source = Path(dist.locate_file(entry))
-            if not source.is_file():
+            if not source.is_file() or not source.resolve().is_relative_to(distribution_root):
                 continue
             package_dir = destination / f"{safe_name}-{dist.version}"
             package_dir.mkdir(exist_ok=True)
@@ -151,7 +150,7 @@ def build():
     extension = ".zip" if target.startswith("windows") else ".tar.gz"
     archive = artifacts / (name + extension)
     checksum = artifacts / (archive.name + ".sha256")
-    if archive.exists() or checksum.exists():
+    if archive.exists() or checksum.exists() or (artifacts / (name + "-review")).exists():
         raise SystemExit("Candidate already exists; move it before rebuilding.")
 
     logo = ROOT / "vaultrotate" / "assets" / "vaultrotate.png"
@@ -210,10 +209,15 @@ def build():
 
         for filename in ("LICENSE", "README.md", "PRIVACY.md", "SECURITY.md", "BUILD.md", "CODE_SIGNING.md", "REDISTRIBUTION.md"):
             shutil.copy2(ROOT / filename, staging / filename)
-        copy_license_inventory(staging / "THIRD_PARTY_NOTICES")
-        provenance = collect_provenance(
-            work, ROOT, target, staging / "THIRD_PARTY_NOTICES" / "native"
-        )
+        notices = staging / "THIRD_PARTY_NOTICES"
+        copy_license_inventory(notices)
+        shutil.copytree(ROOT / "third_party" / "license-texts", notices / "license-texts")
+        python_notices = copy_python_notices(notices / "python-runtime")
+        provenance = collect_provenance(work, ROOT, target, notices / "native")
+        review = work / (name + "-review")
+        notice_manifest = export_notice_review(notices, review)
+        source_manifest = linux_source_manifest(provenance)
+        write_json(review / "linux-sources.json", source_manifest)
         build_info = {
             "version": APP_VERSION,
             "source_commit": commit,
@@ -223,6 +227,8 @@ def build():
             "pyinstaller": metadata.version("pyinstaller"),
             "smoke_test": "passed",
             "distribution_signature": "not verified; candidate only",
+            "runtime_versions": runtime_versions(),
+            "python_license_files": python_notices,
         }
         (staging / "build-info.json").write_text(
             json.dumps(build_info, indent=2) + "\n", encoding="utf-8"
@@ -240,6 +246,8 @@ def build():
             "build": build_info,
             "bundle_files": bundle_files,
             "collection_provenance": provenance,
+            "notice_review": notice_manifest,
+            "linux_source_manifest": source_manifest,
             "installed_distributions": json.loads(
                 (staging / "THIRD_PARTY_NOTICES" / "inventory.json").read_text(encoding="utf-8")
             ),
@@ -270,7 +278,12 @@ def build():
         # Both files are produced only after the frozen smoke test succeeds.
         shutil.move(temporary_archive, archive)
         checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
-        (artifacts / (name + "-audit.json")).write_text(audit_json, encoding="utf-8")
+        # The sidecar can bind the exact archive bytes; the in-archive audit
+        # cannot include its own archive's digest without a circular dependency.
+        audit["candidate_archive"] = {"filename": archive.name, "sha256": digest,
+                                      "size": archive.stat().st_size}
+        write_json(artifacts / (name + "-audit.json"), audit)
+        shutil.move(review, artifacts / review.name)
 
     print(f"Build candidate: {archive}")
     print(f"SHA-256: {digest}")
