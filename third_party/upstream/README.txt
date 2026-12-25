@@ -16,3 +16,14 @@ Users may replace or modify LGPL libraries and reverse engineer the application
 to debug those modifications. See BUILD.md for replacement instructions.
 The source list does not establish build correspondence or distribution rights.
 No binary distribution until the owner supplies reviewed sources alongside it.
+
+OpenSSL 3.0.16
+Copyright (c) 1998-2025 The OpenSSL Project
+OpenSSL 3.5.9 and 4.0.3
+Copyright (c) 1998-2026 The OpenSSL Project Authors
+All three versions
+Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson
+
+Rust archive hashes come from the Cargo.lock files in the cryptography and
+pydantic_core source distributions. The parents field identifies each lock.
+The Rust notices include optional dependencies and development tools.

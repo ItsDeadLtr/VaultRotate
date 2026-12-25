@@ -9,6 +9,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 
+from .windows_bundle import prerequisite
 from .collect_ubuntu_sources import check_source
 from .release_review import linux_source_manifest, sha256
 
@@ -84,6 +85,20 @@ def verify_payload(archive, audit):
     texts = index(audit["notice_review"]["exported"])
     docs = index(audit["documents"])
     files = index(audit["bundle_files"])
+    if windows:
+        collected = [
+            r["destination"]
+            for r in audit["collection_provenance"]
+            if r["collection"] == "onedir"
+        ]
+        actual = {name.removeprefix("_internal/") for name in files}
+        if (
+            len(collected) != len(files)
+            or set(collected) != actual
+            or any(prerequisite(Path(name).name) for name in actual)
+            or any(r["destination"] in actual for r in audit["excluded_collection"])
+        ):
+            raise ValueError("Windows collection differs from payload")
     exe = (
         "VaultRotate.exe"
         if windows

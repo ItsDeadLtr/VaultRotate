@@ -108,3 +108,17 @@ Mach-O objects and enclosing frameworks inside out, then sign the app with
 `codesign --verify --deep --strict VaultRotate.app`. This is local ad-hoc
 signing only. Never disable OS protections. Run the copied executable with
 `--self-test` and repeat interactive checks with synthetic data.
+
+Keep the sibling `-review` folder alongside the archive. Verification also
+compares the external notice files and both review manifests, and requires
+the source pins from the matching checkout. Keep local test copies separate.
+
+For Windows 10/11 x64 install the current [Microsoft Visual C++ v14 x64
+Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+directly from Microsoft. Check the publisher before running the installer.
+Use Windows Update for system runtime servicing. Extract the full zip to a
+user-owned folder and launch VaultRotate/VaultRotate.exe. For Ubuntu 24.04
+x64 extract the tarball preserving permissions and links, then launch
+VaultRotate/VaultRotate. On Apple Silicon use the complete VaultRotate.app
+from the extracted tarball. These instructions are for approved test builds.
+Keep notices and documentation with the application.

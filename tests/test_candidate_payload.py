@@ -90,7 +90,14 @@ def test_zip_inventory(tmp_path):
         installed_distributions=[],
         sources=[dict(filename="src")],
         linux_source_manifest=[],
-        collection_provenance=[dict(origin=dict(kind="project"))],
+        excluded_collection=[],
+        collection_provenance=[
+            dict(
+                collection="onedir",
+                destination="VaultRotate.exe",
+                origin=dict(kind="project"),
+            )
+        ],
         bundle_files=[row("VaultRotate.exe", b"test")],
     )
     for missing in (False, True):
@@ -107,3 +114,26 @@ def test_zip_inventory(tmp_path):
                 verify_payload(archive, audit)
         else:
             verify_payload(archive, audit)
+            with pytest.raises(ValueError, match="Windows collection"):
+                verify_payload(
+                    archive,
+                    dict(
+                        audit, excluded_collection=[dict(destination="VaultRotate.exe")]
+                    ),
+                )
+
+
+def test_external_notice_required(tmp_path):
+    from scripts.verify_candidate import verify_review
+
+    notice = dict(path="LICENSE", size=1, sha256=hashlib.sha256(b"x").hexdigest())
+    audit = dict(notice_review=dict(exported=[notice]), linux_source_manifest=[])
+    (tmp_path / "notice-manifest.json").write_text(json.dumps(audit["notice_review"]))
+    (tmp_path / "linux-sources.json").write_text("[]")
+    (tmp_path / "notices").mkdir()
+    path = tmp_path / "notices/LICENSE"
+    path.write_bytes(b"x")
+    verify_review(tmp_path, audit)
+    path.unlink()
+    with pytest.raises(ValueError, match="notice payload"):
+        verify_review(tmp_path, audit)
