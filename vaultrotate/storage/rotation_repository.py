@@ -1,3 +1,5 @@
+from vaultrotate.storage.credential_guard import table_exists
+
 from vaultrotate.storage.claim_resolution_history import (
     initialize_claim_history,
 )
@@ -144,6 +146,11 @@ class RotationRepository:
                         "Account policy validation failed."
                     ) from None
 
+
+                if table_exists(connection, "manual_rotation_pending") and connection.execute(
+                    "SELECT 1 FROM manual_rotation_pending WHERE account_id = ?", (task.account_id,)
+                ).fetchone():
+                    raise RotationRepositoryError("Resolve the staged manual password before automation.")
 
                 recovery = connection.execute(
                     """

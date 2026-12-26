@@ -8,20 +8,22 @@ from vaultrotate.ui.vault_dialog import VaultDialog
 
 class SessionController(QObject):
 
-    def __init__(self, app, window, vault):
+    def __init__(self, app, window, vault, *, test_mode=False):
         super().__init__(window)
 
         self.app = app
         self.window = window
         self.vault = vault
         self.locking = False
+        self.test_mode = test_mode
 
         self.monitor = SessionMonitor(
-            timeout_minutes=5,
+            timeout_minutes=window.settings_page.timeout_minutes,
             parent=self,
         )
 
         self.app.installEventFilter(self.monitor)
+        self.window.settings_page.timeout_changed.connect(self.monitor.set_timeout_minutes)
 
         self.monitor.lock_requested.connect(
             self.lock_vault
@@ -65,15 +67,18 @@ class SessionController(QObject):
 
         self.window.accounts_page.clear()
         self.window.security_dashboard.clear()
+        self.window.clear_workspace()
         self.window.hide()
 
-        dialog = VaultDialog(self.vault)
+        dialog = VaultDialog(self.vault, test_mode=self.test_mode)
 
         result = dialog.exec()
 
         if result == QDialog.DialogCode.Accepted:
             self.window.accounts_page.reload()
             self.window.load_action_required(self.vault)
+            self.window.load_workspace(self.vault)
+            self.monitor.set_timeout_minutes(self.window.settings_page.timeout_minutes)
             self.window.show()
             self.monitor.start()
             self.locking = False
@@ -85,5 +90,6 @@ class SessionController(QObject):
         self.window.action_required_page.clear()
         self.window.security_dashboard.shutdown_scan()
         self.window.security_dashboard.clear()
+        self.window.clear_workspace()
         self.monitor.stop()
         self.vault.lock()

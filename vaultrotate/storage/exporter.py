@@ -1,11 +1,18 @@
 import csv
 import os
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
 from vaultrotate.storage.credentials import CredentialStore
 from vaultrotate.storage.inventory import list_accounts
 from vaultrotate.storage.private_temporary import create_private_temporary
+from vaultrotate.storage.manual_rotation import has_pending_manual_rotation
+
+
+class PendingManualRotationExportError(RuntimeError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -17,6 +24,19 @@ def export_credentials(vault, destination):
     if not vault.is_unlocked:
         raise PermissionError("The vault is locked.")
 
+    # Reserve the database writer lock for a consistent export. A newly staged
+    # password must not be silently omitted from the exported account inventory.
+    with vault._session_lock:
+        if not vault.is_unlocked:
+            raise PermissionError("The vault is locked.")
+        with closing(sqlite3.connect(vault.path)) as reservation, reservation:
+            reservation.execute("BEGIN IMMEDIATE")
+            if has_pending_manual_rotation(reservation):
+                raise PendingManualRotationExportError("Resolve staged manual passwords before exporting CSV.")
+            return _export_credentials(vault, destination)
+
+
+def _export_credentials(vault, destination):
     destination = Path(destination).expanduser()
 
     if destination.suffix.lower() != ".csv":

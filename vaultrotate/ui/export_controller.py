@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
-from vaultrotate.storage.exporter import export_credentials
+from vaultrotate.storage.exporter import export_credentials, PendingManualRotationExportError
 from vaultrotate.ui.reauth_dialog import ReauthDialog
 
 
@@ -97,6 +97,12 @@ class ExportController:
                 self.vault,
                 path,
             )
+
+        except PendingManualRotationExportError:
+            QMessageBox.warning(self.window, "Export Blocked",
+                "Resolve staged manual changes in Rotation before exporting CSV. "
+                "An encrypted backup can preserve pending changes.")
+            return
 
         except FileExistsError:
             QMessageBox.warning(

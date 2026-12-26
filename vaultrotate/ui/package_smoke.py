@@ -110,6 +110,7 @@ def run_smoke_test():
                 window.accounts_page.set_vault(vault)
                 window.security_dashboard.set_vault(vault)
                 window.load_action_required(vault)
+                window.load_workspace(vault)
                 window.show()
                 app.processEvents()
                 require(
@@ -122,12 +123,18 @@ def run_smoke_test():
                     "Unexpected scan state",
                 )
                 require(APP_VERSION in window.windowTitle(), "Incorrect version")
+                for index in (2, 3, 5, 6):
+                    window.pages.setCurrentIndex(index)
+                    app.processEvents()
+                require(window.rotation_page.table.rowCount() == 1, "Rotation inventory unavailable")
+                require(window.security_page.table.rowCount() == 1, "Security inventory unavailable")
             finally:
                 progress("Cleaning up synthetic vault and UI")
                 if window is not None:
                     window.accounts_page.clear()
                     window.security_dashboard.clear()
                     window.action_required_page.clear()
+                    window.clear_workspace()
                     window.close()
                 vault.lock()
         progress("All smoke checks passed")

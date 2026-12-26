@@ -3,6 +3,7 @@ import sys
 import traceback
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 def _run_smoke():
@@ -31,6 +32,13 @@ def main():
     if sys.argv[1:] == ["--self-test"]:
         return _self_test()
 
+    if sys.argv[1:] == ["--test-vault"]:
+        with TemporaryDirectory(prefix="vaultrotate-evaluation-") as directory:
+            return run_gui(Path(directory) / "synthetic.db")
+    return run_gui()
+
+
+def run_gui(test_path=None):
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication, QDialog
 
@@ -43,7 +51,7 @@ def main():
     from vaultrotate.ui.vault_dialog import VaultDialog
     from vaultrotate.version import APP_VERSION
 
-    app = QApplication(sys.argv)
+    app = QApplication([sys.argv[0]] if test_path is not None else sys.argv)
     app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "vaultrotate" / "assets" / "vaultrotate.png")))
 
     app.setApplicationName("VaultRotate")
@@ -55,24 +63,28 @@ def main():
     install_theme(app)
     app.setQuitOnLastWindowClosed(False)
 
-    vault = Vault()
+    vault = Vault(test_path) if test_path is not None else Vault()
 
-    dialog = VaultDialog(vault)
+    dialog = VaultDialog(vault, test_mode=test_path is not None)
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
         vault.lock()
         return 0
 
     window = MainWindow()
+    if test_path is not None:
+        window.setWindowTitle(window.windowTitle() + " | DISPOSABLE TEST VAULT")
     window.vault = vault
     window.accounts_page.set_vault(vault)
     window.security_dashboard.set_vault(vault)
     window.load_action_required(vault)
+    window.load_workspace(vault)
 
     controller = SessionController(
         app,
         window,
         vault,
+        test_mode=test_path is not None,
     )
 
     window.session_controller = controller
@@ -83,7 +95,10 @@ def main():
 
     window.show()
 
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        vault.lock()
 
 
 if __name__ == "__main__":

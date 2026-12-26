@@ -18,6 +18,8 @@ from vaultrotate.security.recovery_crypto import (
 )
 
 from vaultrotate.storage.vault import Vault
+from vaultrotate.storage.manual_rotation import verify_manual_rotation_integrity
+from vaultrotate.storage.workspace_settings import read_settings
 
 from vaultrotate.storage.backup_rotation_integrity import (
     BackupRotationIntegrityError,
@@ -158,6 +160,8 @@ def verify_backup(
                 key,
             )
 
+            manual_pending = verify_manual_rotation_integrity(connection, key)
+            read_settings(connection, key)
             message = "Backup verified successfully."
 
             if rotation_report.requires_attention:
@@ -166,6 +170,9 @@ def verify_backup(
                     f"{rotation_report.review_required} "
                     "rotation task(s) require review."
                 )
+
+            if manual_pending:
+                message += f" {manual_pending} staged manual password change(s) require review."
 
             return BackupReport(
                 valid=True,
@@ -181,7 +188,7 @@ def verify_backup(
                     rotation_report.version_bindings
                 ),
                 review_required=(
-                    rotation_report.review_required
+                    rotation_report.review_required + manual_pending
                 ),
             )
 

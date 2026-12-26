@@ -12,13 +12,13 @@ from vaultrotate.ui.theme import DANGER, STYLESHEET
 
 class VaultDialog(QDialog):
 
-    def __init__(self, vault, parent=None):
+    def __init__(self, vault, parent=None, *, test_mode=False):
         super().__init__(parent)
 
         self.vault = vault
         self.creating = not vault.is_initialized
 
-        self.setWindowTitle("VaultRotate by DeadLtr_")
+        self.setWindowTitle("VaultRotate by DeadLtr_" + (" | DISPOSABLE TEST VAULT" if test_mode else ""))
         self.setFixedWidth(460)
         self.setStyleSheet(STYLESHEET)
 
@@ -45,6 +45,15 @@ class VaultDialog(QDialog):
         description.setObjectName("subtitle")
         description.setWordWrap(True)
         layout.addWidget(description)
+        if test_mode:
+            notice = QLabel(
+                "Disposable test vault. Enter only synthetic credentials. "
+                "The temporary vault is removed on normal exit; exports and backups "
+                "saved elsewhere are not removed."
+            )
+            notice.setObjectName("subtitle")
+            notice.setWordWrap(True)
+            layout.addWidget(notice)
         layout.addSpacing(8)
         layout.addWidget(QLabel("Master password"))
 

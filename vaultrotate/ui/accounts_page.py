@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -21,6 +21,7 @@ from vaultrotate.ui.import_dialog import ImportDialog
 
 
 class AccountsPage(QWidget):
+    changed = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -208,6 +209,7 @@ class AccountsPage(QWidget):
         dialog = AccountDialog(self.vault, self)
         dialog.exec()
         self.reload()
+        self.changed.emit()
 
 
     def selected_account_id(self):
@@ -234,6 +236,7 @@ class AccountsPage(QWidget):
         except Exception:
             QMessageBox.warning(self, "VaultRotate", "Unable to edit account.")
         self.reload()
+        self.changed.emit()
 
     def delete_account(self):
         if self.vault is None or not self.vault.is_unlocked:
@@ -256,6 +259,7 @@ class AccountsPage(QWidget):
         except Exception:
             QMessageBox.warning(self, "VaultRotate", "Unable to delete account.")
         self.reload()
+        self.changed.emit()
 
     def open_import_dialog(self):
         if self.vault is None or not self.vault.is_unlocked:
@@ -264,3 +268,4 @@ class AccountsPage(QWidget):
         dialog.exec()
         if self.vault.is_unlocked:
             self.reload()
+            self.changed.emit()

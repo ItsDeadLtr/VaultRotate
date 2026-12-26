@@ -125,3 +125,30 @@ with Qt 6.12.0 passed 5,313 tests in 74.52 seconds. Clean build venv with
 Qt 6.12.1 passed 5,313 tests in 71.35 seconds. Local logs are under
 `artifacts/`. The metadata-only workflow, supply-chain pins and main were
 left unchanged. No public PR, push, merge, tag or release was performed.
+
+## Follow-up source-evaluation checkpoint (2026-12-25)
+
+The owner reported **62/62 Ubuntu source packages verified** after recovering
+historical versions. The three supplied external candidate audits for
+`bc1feb7beac027dac6e685c7eac5cd1e5edfbacf` identify Qt 6.12.1 and passed
+frozen smoke tests; the Linux audit contains 62 exact source/version pairs.
+The owner also previously reported successful upstream archive verification.
+These reports refer to historical artifacts. The actual external archives and
+source cache are not in this checkout, so corresponding source, hashes of the
+actual archives, and redistribution approval are not independently established
+here.
+
+The source evaluation option now has a cross-platform setup, hash-pinned
+PyPI wheels and a disposable test vault. The existing self-contained packaging
+workflow remains metadata-only for public Actions. No executable release
+has been approved; this is not a production-ready universal password rotator.
+The current UI contains explicit in-development pages and no real
+website-specific automation adapter. Do not imply otherwise in release notes.
+
+The security issue remaining in the pinned GUI framework is
+[CVE-2026-124650](https://www.qt.io/blog/security-advisory-cve-2026-124650-qt),
+an availability issue in font loading. Do not load untrusted fonts. A fixed
+Qt release or reviewed upstream patch, native clean-machine testing, actual
+corresponding-source and notices review, and trusted signing decisions remain
+necessary for public frozen binaries. Do not change the candidate's version
+or publish it as stable solely because the source evaluation path works.

@@ -31,6 +31,12 @@ class SessionMonitor(QObject):
 
         self.active = False
 
+    def set_timeout_minutes(self, minutes):
+        if type(minutes) is not int or not 1 <= minutes <= 30:
+            raise ValueError("Invalid vault lock timeout.")
+        self.timeout_ms = minutes * 60 * 1000
+        self.reset()
+
     def start(self):
         self.active = True
         self.timer.start(self.timeout_ms)

@@ -2,6 +2,13 @@
 
 ## Unreleased — 0.1.0-alpha.2
 
+- Replace Security, Rotation, Activity and Settings placeholders with functional desktop pages.
+- Stage guided manual replacements securely before external changes and persist user-confirmed rotation history; retain unresolved replacements across restarts.
+- Add persistent encrypted idle-lock preferences and backup/export controls.
+- Protect pending manual changes against account edits, deletion, conflicting automated tasks and CSV export; verify pending records in encrypted backups.
+
+- Provide a hash-pinned cross-platform source evaluation setup and a disposable test-vault mode that does not open the regular vault.
+
 - Exclude unused GNU Readline from desktop builds and verify it is absent.
 - Record package ownership and source versions for collected dependencies, including Debian/Ubuntu native copyright notices where available.
 - Remove Pillow from packaging; use checked-in native icons and document reviewed cryptographic call sites.

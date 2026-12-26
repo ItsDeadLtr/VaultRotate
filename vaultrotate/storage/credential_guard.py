@@ -12,6 +12,8 @@ class ProtectionReason(str, Enum):
 
     PENDING_RECOVERY = "Unresolved recovery record"
 
+    MANUAL_ROTATION = "Unresolved manual password change"
+
 
 @dataclass(frozen=True)
 class CredentialProtection:
@@ -92,6 +94,13 @@ def inspect_protection(connection, account_id):
             reasons.append(
                 ProtectionReason.PENDING_RECOVERY
             )
+
+    if table_exists(connection, "manual_rotation_pending"):
+        pending = connection.execute(
+            "SELECT 1 FROM manual_rotation_pending WHERE account_id = ?", (account_id,)
+        ).fetchone()
+        if pending:
+            reasons.append(ProtectionReason.MANUAL_ROTATION)
 
     return CredentialProtection(
         account_id=account_id,
